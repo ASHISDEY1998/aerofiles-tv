@@ -1,0 +1,39 @@
+# Privacy policy
+
+Last updated: 24 December 2026
+
+## In short
+
+AeroFiles TV has no accounts, no ads, no analytics and no tracking. The developer receives nothing
+from the app.
+
+## What stays on the TV
+
+- The address, folder, username and password of your server. The password is encrypted with a key in
+  the Android Keystore.
+- Which videos you started or finished, and where you stopped.
+- Posters and title details, until you clean the cache.
+
+Android backups are turned off for the app, so none of this is copied to a cloud backup.
+
+## Connections the app makes
+
+- Your server, at the address you enter.
+- Cinemeta (v3-cinemeta.strem.io) and Metahub (metahub.space), for pictures, ratings and
+  descriptions. They receive the names of your films and series as the app reads them from file and
+  folder names. They do not receive the files, your photos or your login.
+- GitHub (api.github.com and github.com), to look for new versions when the app opens and to download
+  them.
+
+As with every website, these services can see your internet address. Their own privacy policies
+apply to them.
+
+## Permissions
+
+- Storage: to show and manage files on the TV and on pendrives.
+- Install packages: to install APK files you choose, and updates. Android asks you each time.
+- Internet: for the connections above.
+
+## Questions
+
+Open an issue at github.com/ASHISDEY1998/aerofiles-tv.

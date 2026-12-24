@@ -1,0 +1,30 @@
+name: aerofiles_tv
+description: "Movies, series, photos and files from a home server and pendrives, for Android TV."
+publish_to: 'none'
+version: 1.0.0-beta.1+2
+
+environment:
+  sdk: ^3.12.2
+
+dependencies:
+  crypto: ^3.0.7
+  flutter:
+    sdk: flutter
+  dart_smb2: ^0.1.3
+  media_kit: ^1.2.6
+  media_kit_libs_android_video: ^1.3.8
+  shared_preferences: ^2.5.6
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets: # Shown in the settings
+    - LICENSE
+    - PRIVACY.md
+    - TERMS.md
+    - THIRD_PARTY_NOTICES.md
+    - licenses/
