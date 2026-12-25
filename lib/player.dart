@@ -11,6 +11,7 @@ import 'files.dart';
 import 'main.dart';
 import 'motion.dart';
 import 'server.dart';
+import 'status.dart';
 import 'store.dart';
 
 /// Plays [videos] one after another, starting with [first].
@@ -69,6 +70,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   bool _fill = false;
   bool _gone = false;
   String _problem = '';
+
+  late final _gauges = PlayerGauges.of(widget.store, fromServer: widget.files is Server);
 
   Entry get _now => widget.videos[_index];
   bool get _hasNext => _index + 1 < widget.videos.length;
@@ -799,6 +802,14 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                   },
                 ),
               ),
+              if (_gauges case final gauges?)
+                AnimatedPositioned(
+                  duration: motion(context, 240),
+                  curve: Curves.easeOutCubic,
+                  right: 48,
+                  top: _info ? 76 : 24, // Below the clock
+                  child: gauges,
+                ),
               if (quiet && (opening != null || offersNext))
                 Positioned(
                   right: 48,

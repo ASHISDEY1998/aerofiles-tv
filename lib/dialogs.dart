@@ -16,6 +16,7 @@ Future<T?> choose<T>(
   String title,
   List<Choice<T>> choices, {
   String text = '',
+  int focus = 0,
 }) => showDialog<T>(
   context: context,
   builder: (context) => Dialog(
@@ -40,7 +41,7 @@ Future<T?> choose<T>(
             TvRow(
               icon: icon,
               title: label,
-              autofocus: i == 0,
+              autofocus: i == focus,
               onPressed: () => Navigator.pop(context, value),
             ),
         ],

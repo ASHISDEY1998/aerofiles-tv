@@ -18,6 +18,7 @@ import 'player.dart';
 import 'server.dart';
 import 'settings.dart';
 import 'setup.dart';
+import 'status.dart';
 import 'store.dart';
 import 'update.dart';
 
@@ -105,6 +106,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    homeServer = widget.server;
     if (widget.server != null) _load();
     _updates = Timer(const Duration(seconds: 3), () => checkQuietly(context, widget.store));
   }
@@ -119,6 +121,7 @@ class _HomeScreenState extends State<HomeScreen> {
     for (final node in _tabs.values) {
       node.dispose();
     }
+    if (homeServer == widget.server) homeServer = null; // Unless a new home took over
     widget.server?.close().ignore();
     super.dispose();
   }

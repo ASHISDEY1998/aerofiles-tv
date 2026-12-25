@@ -3,6 +3,7 @@ import 'package:aerofiles_tv/home.dart';
 import 'package:aerofiles_tv/look.dart';
 import 'package:aerofiles_tv/server.dart';
 import 'package:aerofiles_tv/setup.dart';
+import 'package:aerofiles_tv/status.dart';
 import 'package:aerofiles_tv/store.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -23,6 +24,8 @@ class _Fake extends Server {
   Future<void> start() async {}
   @override
   Future<void> close() async {}
+  @override
+  Future<List<Disk>> space() async => const [Disk('Videos', 1000 << 30, 250 << 30)];
   @override
   String address(String path) => 'http://127.0.0.1:1/x';
   @override
@@ -113,6 +116,56 @@ void main() {
     // Not new ones: they would forget the pendrives and the highlight
     expect(tester.state(find.byType(ControlRoom)), same(room));
     expect(tester.state(find.widgetWithText(Pill, 'Control room')), same(tab));
+  });
+
+  testWidgets('the control room shows the server, and the settings choose the gauges', (
+    tester,
+  ) async {
+    await open(tester, server: _Fake());
+    await press(tester, LogicalKeyboardKey.arrowUp);
+    await press(tester, LogicalKeyboardKey.arrowRight, 5);
+    expect(find.text('Server status'), findsOneWidget);
+    expect(find.text('Videos'), findsOneWidget);
+    expect(find.text('250.0 GB free of 1000.0 GB'), findsOneWidget);
+    expect(find.textContaining('Glances'), findsOneWidget); // It does not answer here
+    await press(tester, LogicalKeyboardKey.arrowDown, 3); // The panel, the files, the tools
+    expect(tester.getRect(find.text('Install apps')).bottom, lessThan(540));
+    await press(tester, LogicalKeyboardKey.arrowUp, 2);
+    await tester.pump(const Duration(milliseconds: 300)); // It starts a frame later
+    expect(tester.getRect(find.text('Server status')).top, greaterThan(64));
+    await press(tester, LogicalKeyboardKey.arrowUp);
+
+    await press(tester, LogicalKeyboardKey.arrowRight);
+    expect(find.byType(StatusPanel), findsNothing); // And it stops asking
+    expect(find.text('CPU use'), findsNothing);
+    await press(tester, LogicalKeyboardKey.arrowDown, 2);
+    await press(tester, LogicalKeyboardKey.select);
+    await press(tester, LogicalKeyboardKey.arrowDown);
+    await press(tester, LogicalKeyboardKey.select);
+    expect(find.text('Server videos only'), findsOneWidget);
+    for (final g in Gauge.values) {
+      expect(find.text(g.label), findsOneWidget);
+    }
+    final store = await Store.open();
+    expect(Gauge.values.where(store.shows), [Gauge.temperature, Gauge.cpu]);
+    await press(tester, LogicalKeyboardKey.arrowDown, 2);
+    await press(tester, LogicalKeyboardKey.select);
+    expect(Gauge.values.where(store.shows), [Gauge.temperature]);
+
+    expect(PlayerGauges.of(store, fromServer: true), isNotNull);
+    expect(PlayerGauges.of(store, fromServer: false), isNull);
+    await store.setGauges(GaugeMode.always);
+    expect(PlayerGauges.of(store, fromServer: false), isNotNull);
+    await store.setShows(Gauge.temperature, false);
+    expect(PlayerGauges.of(store, fromServer: true), isNull); // Nothing left to show
+
+    // Off again: the others go away
+    await press(tester, LogicalKeyboardKey.arrowUp, 2);
+    await press(tester, LogicalKeyboardKey.select);
+    await press(tester, LogicalKeyboardKey.arrowUp, 3);
+    await press(tester, LogicalKeyboardKey.select);
+    expect(store.gauges, GaugeMode.off);
+    expect(find.text('CPU use'), findsNothing);
   });
 
   testWidgets('up from the last film comes back to its own tab', (tester) async {

@@ -8,6 +8,7 @@ import 'main.dart';
 import 'motion.dart';
 import 'server.dart';
 import 'setup.dart';
+import 'status.dart';
 import 'store.dart';
 import 'system.dart';
 import 'transfer.dart';
@@ -76,6 +77,28 @@ class _SettingsTabState extends State<SettingsTab> {
     if (mounted) setState(() {});
   }
 
+  Future<void> _gauges() async {
+    final now = widget.store.gauges;
+    final mode = await choose<GaugeMode>(
+      context,
+      'Server status in the player',
+      [
+        for (final m in GaugeMode.values)
+          (m == now ? Icons.radio_button_checked : Icons.radio_button_off, m.label, m),
+      ],
+      text: 'Small gauges in the corner of the video.',
+      focus: now.index,
+    );
+    if (mode == null) return;
+    await widget.store.setGauges(mode);
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _gauge(Gauge g) async {
+    await widget.store.setShows(g, !widget.store.shows(g));
+    if (mounted) setState(() {});
+  }
+
   Future<void> _clean() async {
     final yes = await choose<bool>(
       context,
@@ -112,6 +135,29 @@ class _SettingsTabState extends State<SettingsTab> {
           final s => serverMenu(context, widget.store, s.config),
         },
       ),
+      if (widget.server != null) ...[
+        TvRow(
+          icon: Icons.speed,
+          title: 'Server status in the player',
+          detail: widget.store.gauges.label,
+          onPressed: _gauges,
+        ),
+        if (widget.store.gauges != GaugeMode.off)
+          for (final g in Gauge.values)
+            Arrive(
+              key: ValueKey(g),
+              from: const Offset(0, -12),
+              child: Padding(
+                padding: const EdgeInsets.only(left: 36),
+                child: TvRow(
+                  icon: g.icon,
+                  title: g.label,
+                  detail: widget.store.shows(g) ? 'On' : 'Off',
+                  onPressed: () => _gauge(g),
+                ),
+              ),
+            ),
+      ],
       TvRow(
         icon: Icons.system_update,
         title: _checking ? 'Checking…' : 'Check for updates',

@@ -9,6 +9,9 @@ remote, and small enough for TVs with 2 GB of memory. The app for phones is
 - Shows the films, series and photos of an SMB server with pictures, ratings and descriptions.
 - Plays them with mpv. The TV's video chip decodes and draws, so 4K stays smooth.
 - Copies, moves, renames and deletes files on the TV, on pendrives and on the server.
+- Shows the server's temperature, CPU, RAM and storage, in the control room and, if wanted, as small
+  gauges over a video. This needs [Glances](https://glances.readthedocs.io) on the server with its web
+  server on port 61208.
 - Installs APK files from the TV, a pendrive or the server.
 - Updates itself from GitHub releases, stable or beta.
 

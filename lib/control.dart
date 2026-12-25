@@ -8,6 +8,7 @@ import 'main.dart';
 import 'motion.dart';
 import 'server.dart';
 import 'setup.dart';
+import 'status.dart';
 import 'store.dart';
 import 'system.dart';
 import 'transfer.dart';
@@ -168,24 +169,40 @@ class _ControlRoomState extends State<ControlRoom> with WidgetsBindingObserver {
     ];
     return Padding(
       padding: const EdgeInsets.fromLTRB(44, 64, 44, 0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          for (final (name, cards) in rows) ...[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(4, 20, 0, 8),
-              child: Text(name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-            ),
-            SizedBox(
-              height: 144,
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                clipBehavior: Clip.none,
-                child: Row(children: cards),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.only(bottom: 27),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (server != null) ...[
+              const Padding(
+                padding: EdgeInsets.fromLTRB(4, 16, 0, 8),
+                child: Text(
+                  'Server status',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                ),
               ),
-            ),
+              StatusPanel(server: server),
+            ],
+            for (final (name, cards) in rows) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 20, 0, 8),
+                child: Text(
+                  name,
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                ),
+              ),
+              SizedBox(
+                height: 144,
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  clipBehavior: Clip.none,
+                  child: Row(children: cards),
+                ),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }

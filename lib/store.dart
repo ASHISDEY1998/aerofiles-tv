@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'server.dart';
+import 'status.dart';
 
 const channel = MethodChannel('com.aerofiles.tv/native');
 
@@ -53,6 +54,13 @@ class Store {
   /// 0 small, 1 medium, 2 large.
   int get subtitleSize => (_prefs.getInt('subtitleSize') ?? 1).clamp(0, 2);
   Future<void> setSubtitleSize(int size) => _prefs.setInt('subtitleSize', size);
+
+  /// When the server's state is shown over a video, and which parts of it.
+  GaugeMode get gauges => GaugeMode.values.asNameMap()[_prefs.getString('gauges')] ?? GaugeMode.off;
+  Future<void> setGauges(GaugeMode mode) => _prefs.setString('gauges', mode.name);
+  bool shows(Gauge g) =>
+      _prefs.getBool('gauge ${g.name}') ?? (g == Gauge.temperature || g == Gauge.cpu);
+  Future<void> setShows(Gauge g, bool on) => _prefs.setBool('gauge ${g.name}', on);
 
   /// The update that was put off, so that it is not offered at every start.
   String? get later => _prefs.getString('later');

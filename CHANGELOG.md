@@ -2,6 +2,12 @@
 
 Newest first. Versions follow [Semantic Versioning](https://semver.org).
 
+## 1.1.0
+
+- Control room: the server's temperature, CPU, RAM and storage. Needs Glances on the server.
+- Settings, Server status in the player: small gauges over videos, for server videos only or all the
+  time. Each gauge can be turned on and off.
+
 ## 1.0.0
 
 The first stable version. New since 1.0.0-beta.1:

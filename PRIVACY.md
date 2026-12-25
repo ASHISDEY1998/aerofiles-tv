@@ -1,6 +1,6 @@
 # Privacy policy
 
-Last updated: 24 December 2026
+Last updated: 25 December 2026
 
 ## In short
 
@@ -18,7 +18,8 @@ Android backups are turned off for the app, so none of this is copied to a cloud
 
 ## Connections the app makes
 
-- Your server, at the address you enter.
+- Your server, at the address you enter. For its temperature, CPU, RAM and storage the app also asks
+  the Glances page on that server, if there is one.
 - Cinemeta (v3-cinemeta.strem.io) and Metahub (metahub.space), for pictures, ratings and
   descriptions. They receive the names of your films and series as the app reads them from file and
   folder names. They do not receive the files, your photos or your login.

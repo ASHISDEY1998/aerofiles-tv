@@ -10,6 +10,7 @@ import 'byte_range.dart';
 import 'files.dart';
 import 'loopback_secret.dart';
 import 'transfer.dart';
+import 'status.dart';
 
 class ServerConfig {
   const ServerConfig({required this.host, this.folder = '', this.user = '', this.password = ''});
@@ -201,6 +202,24 @@ class Server extends Files {
       for (final i in items)
         Entry(path: '$path/${i.name}', name: i.name, isFolder: i.isDirectory, size: i.stat.size),
     ]..sort(compareEntries);
+  }
+
+  /// How full the shared drives are. Two shares on one drive count once.
+  Future<List<Disk>> space() async {
+    final found = <Disk>[];
+    try {
+      final shares = root.isEmpty
+          ? [for (final e in await everything('')) e.name]
+          : [splitShare(root).$1];
+      for (final share in shares.take(4)) {
+        try {
+          final s = await (await _pool(share)).statvfs('');
+          final disk = Disk(share, s.totalSize, s.availableSize);
+          if (disk.total > 0 && !found.any((d) => d.total == disk.total)) found.add(disk);
+        } catch (_) {} // Not allowed there
+      }
+    } catch (_) {}
+    return found;
   }
 
   Future<T> _on<T>(String path, Future<T> Function(Smb2Pool pool, String inside) job) async {
