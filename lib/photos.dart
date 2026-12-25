@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'files.dart';
 import 'library.dart';
 import 'main.dart';
+import 'motion.dart';
 import 'player.dart';
 import 'server.dart';
 import 'store.dart';
@@ -34,6 +35,7 @@ class AlbumScreen extends StatelessWidget {
             const SizedBox(height: 10),
             Expanded(
               child: GridView.builder(
+                clipBehavior: Clip.none, // The chosen one grows
                 gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                   crossAxisCount: 5,
                   mainAxisSpacing: 6,
@@ -50,11 +52,17 @@ class AlbumScreen extends StatelessWidget {
                     autofocus: i == 0,
                     onPressed: () => Navigator.push(
                       context,
-                      cut(
-                        photo
-                            ? PhotoScreen(files: files, photos: photos, first: photos.indexOf(item))
-                            : PlayerScreen(store: store, files: files, videos: [item], first: item),
-                      ),
+                      photo
+                          ? page<void>(
+                              PhotoScreen(
+                                files: files,
+                                photos: photos,
+                                first: photos.indexOf(item),
+                              ),
+                            )
+                          : curtain<void>(
+                              PlayerScreen(store: store, files: files, videos: [item], first: item),
+                            ),
                     ),
                   );
                 },
@@ -93,24 +101,30 @@ class _TileState extends State<_Tile> {
     focusColor: Colors.transparent,
     onFocusChange: (on) => setState(() => _focused = on),
     onTap: widget.onPressed,
-    child: Container(
-      color: const Color(0xFF1A1F27),
-      foregroundDecoration: BoxDecoration(
-        border: Border.all(color: _focused ? Colors.white : Colors.transparent, width: 3),
+    child: Lit(
+      on: _focused,
+      builder: (_, light) => Transform.scale(
+        scale: 1 + 0.03 * light,
+        child: Container(
+          color: const Color(0xFF1A1F27),
+          foregroundDecoration: BoxDecoration(
+            border: Border.all(color: Colors.white.withValues(alpha: light), width: 3),
+          ),
+          child: widget.picture == null
+              ? Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Icon(Icons.play_circle, size: 36, color: accent),
+                    Text(widget.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  ],
+                )
+              : Image(
+                  image: ResizeImage(widget.picture!, width: 340),
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, _, _) => const Icon(Icons.broken_image, color: Colors.white38),
+                ),
+        ),
       ),
-      child: widget.picture == null
-          ? Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const Icon(Icons.play_circle, size: 36, color: accent),
-                Text(widget.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-              ],
-            )
-          : Image(
-              image: ResizeImage(widget.picture!, width: 340),
-              fit: BoxFit.cover,
-              errorBuilder: (_, _, _) => const Icon(Icons.broken_image, color: Colors.white38),
-            ),
     ),
   );
 }

@@ -11,7 +11,9 @@ import 'info.dart';
 import 'library.dart';
 import 'look.dart';
 import 'main.dart';
+import 'motion.dart';
 import 'photos.dart';
+import 'controls.dart';
 import 'player.dart';
 import 'server.dart';
 import 'settings.dart';
@@ -96,6 +98,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Timer? _settle, _updates;
   Library? _library;
   String _problem = '';
+  int _way = 1; // The tabs come in from the side they are on
   String _row = ''; // The row with the focus
   int _found = 0;
 
@@ -155,6 +158,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final old = _scroll;
     WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
     setState(() {
+      _way = tab.index > _tab.index ? 1 : -1;
       _tab = tab;
       _row = '';
       _scroll = ScrollController();
@@ -175,7 +179,13 @@ class _HomeScreenState extends State<HomeScreen> {
   void _back() {
     if (!_tabs[_tab]!.hasFocus) {
       _tabs[_tab]!.requestFocus();
-      if (_scroll.hasClients) _scroll.jumpTo(0);
+      if (_scroll.hasClients) {
+        _scroll.animateTo(
+          0,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOutCubic,
+        );
+      }
     } else if (_tab != _Tab.home && widget.server != null) {
       _tabs[_Tab.home]!.requestFocus();
     } else {
@@ -183,15 +193,23 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<void> _go(Widget screen) async {
-    await Navigator.push(context, cut(screen));
+  Future<void> _go(Widget screen, {bool video = false}) async {
+    await Navigator.push(context, video ? curtain<void>(screen) : page<void>(screen));
     if (!mounted) return;
     setState(() {}); // Shows the new progress, perhaps in a new first row
     WidgetsBinding.instance.addPostFrameCallback((_) => _scrollTo(_row));
   }
 
-  void _play(MediaTitle title, Entry from) =>
-      _go(PlayerScreen(store: widget.store, files: _server, videos: title.videos, first: from));
+  void _play(MediaTitle title, Entry from) => _go(
+    video: true,
+    PlayerScreen(
+      store: widget.store,
+      files: _server,
+      videos: title.videos,
+      first: from,
+      about: (v) => About.of(title, _catalog.of(title), v),
+    ),
+  );
 
   void _open(MediaTitle title) => _go(
     DetailsScreen(store: widget.store, server: _server, title: title, info: _catalog.of(title)),
@@ -211,6 +229,7 @@ class _HomeScreenState extends State<HomeScreen> {
     () {
       final photos = a.items.where((i) => isImage(i.name)).toList();
       _go(
+        video: !isImage(e.name),
         isImage(e.name)
             ? PhotoScreen(files: _server, photos: photos, first: photos.indexOf(e))
             : PlayerScreen(store: widget.store, files: _server, videos: [e], first: e),
@@ -300,7 +319,7 @@ class _HomeScreenState extends State<HomeScreen> {
     for (final r in _rows(library)) {
       if (r.key == row) {
         if (_scroll.offset == top) return;
-        _scroll.animateTo(top, duration: const Duration(milliseconds: 180), curve: Curves.easeOut);
+        _scroll.animateTo(top, duration: motion(context, 300), curve: Curves.easeOutCubic);
         return;
       }
       top += r.height;
@@ -359,17 +378,23 @@ class _HomeScreenState extends State<HomeScreen> {
             else if (_tab == _Tab.folders)
               Positioned.fill(
                 key: const ValueKey('folders'),
-                child: BrowseScreen(
-                  store: widget.store,
-                  files: _server,
-                  path: _server.root,
-                  tabs: _policy,
+                child: Arrive(
+                  from: Offset(36.0 * _way, 0),
+                  child: BrowseScreen(
+                    store: widget.store,
+                    files: _server,
+                    path: _server.root,
+                    tabs: _policy,
+                  ),
                 ),
               )
             else if (_tab == _Tab.settings)
               Positioned.fill(
                 key: const ValueKey('settings'),
-                child: SettingsTab(store: widget.store, server: widget.server),
+                child: Arrive(
+                  from: Offset(36.0 * _way, 0),
+                  child: SettingsTab(store: widget.store, server: widget.server),
+                ),
               ),
             // With keys, or a page that goes away takes the state of these with it
             Positioned.fill(
@@ -444,16 +469,19 @@ class _HomeScreenState extends State<HomeScreen> {
               child: Text(note, style: TextStyle(fontSize: rows.isEmpty ? 16 : 13)),
             ),
           Positioned.fill(
-            top: 284,
-            child: ListView.builder(
+            top: 280, // Room for the first row to grow
+            child: Arrive(
               key: ValueKey(_tab),
-              controller: _scroll,
-              // The last row can come to the top too
-              padding: EdgeInsets.only(bottom: rows.isEmpty ? 0 : 256 - rows.last.height),
-              // The remote only reaches rows that exist. Photos are large, so fewer of them.
-              scrollCacheExtent: ScrollCacheExtent.pixels(_tab == _Tab.photos ? 400 : 1000),
-              itemCount: rows.length,
-              itemBuilder: (_, i) => _rowOf(rows[i]),
+              from: Offset(36.0 * _way, 0),
+              child: ListView.builder(
+                controller: _scroll,
+                // The last row can come to the top too
+                padding: EdgeInsets.only(top: 4, bottom: rows.isEmpty ? 0 : 256 - rows.last.height),
+                // The remote only reaches rows that exist. Photos are large, so fewer of them.
+                scrollCacheExtent: ScrollCacheExtent.pixels(_tab == _Tab.photos ? 400 : 1000),
+                itemCount: rows.length,
+                itemBuilder: (_, i) => _rowOf(rows[i]),
+              ),
             ),
           ),
         ],
@@ -481,6 +509,8 @@ class _HomeScreenState extends State<HomeScreen> {
           height: Tile.withText,
           child: ListView.builder(
             scrollDirection: Axis.horizontal,
+            clipBehavior: Clip.none, // The chosen one grows
+            scrollCacheExtent: const ScrollCacheExtent.pixels(400), // A held arrow runs ahead
             padding: const EdgeInsets.symmetric(horizontal: 44),
             itemExtent: Tile.width,
             itemCount: row.items.length,

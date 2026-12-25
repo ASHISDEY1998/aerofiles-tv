@@ -8,6 +8,7 @@ import 'dialogs.dart';
 import 'files.dart';
 import 'look.dart';
 import 'main.dart';
+import 'motion.dart';
 import 'photos.dart';
 import 'player.dart';
 import 'server.dart';
@@ -129,8 +130,8 @@ class _BrowseScreenState extends State<BrowseScreen> {
     });
   }
 
-  Future<void> _go(Widget screen) async {
-    await Navigator.push(context, cut(screen));
+  Future<void> _go(Widget screen, {bool video = false}) async {
+    await Navigator.push(context, video ? curtain<void>(screen) : page<void>(screen));
     if (mounted) setState(() {});
   }
 
@@ -146,7 +147,10 @@ class _BrowseScreenState extends State<BrowseScreen> {
         if (!x.isFolder && kind(x.name)) x,
     ];
     if (isVideo(e.name)) {
-      return _go(PlayerScreen(store: widget.store, files: _files, videos: like(isVideo), first: e));
+      return _go(
+        video: true,
+        PlayerScreen(store: widget.store, files: _files, videos: like(isVideo), first: e),
+      );
     }
     if (isImage(e.name)) {
       final photos = like(isImage);

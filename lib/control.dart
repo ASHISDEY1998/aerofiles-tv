@@ -5,6 +5,7 @@ import 'dialogs.dart';
 import 'files.dart';
 import 'install.dart';
 import 'main.dart';
+import 'motion.dart';
 import 'server.dart';
 import 'setup.dart';
 import 'store.dart';
@@ -69,7 +70,7 @@ class _ControlRoomState extends State<ControlRoom> with WidgetsBindingObserver {
   }
 
   Future<void> _go(Widget screen) async {
-    await Navigator.push(context, cut(screen));
+    await Navigator.push(context, page(screen));
     if (mounted) await _load(); // The free space may be different now
   }
 
@@ -110,7 +111,7 @@ class _ControlRoomState extends State<ControlRoom> with WidgetsBindingObserver {
     final volumes = _volumes;
     final server = widget.server;
     if (volumes == null || !widget.visible) return const SizedBox();
-    void connect() => _go(SetupScreen(store: widget.store, config: server?.config));
+    void connect() => _go(SetupScreen(store: widget.store));
     final own = volumes.where((v) => !v.removable).firstOrNull;
     final rows = <(String, List<Widget>)>[
       (
@@ -159,8 +160,8 @@ class _ControlRoomState extends State<ControlRoom> with WidgetsBindingObserver {
             _Card(
               icon: Icons.settings,
               name: 'Server settings',
-              detail: 'Address and login',
-              onPressed: connect,
+              detail: 'Edit or delete',
+              onPressed: () => serverMenu(context, widget.store, server.config),
             ),
         ],
       ),
@@ -179,6 +180,7 @@ class _ControlRoomState extends State<ControlRoom> with WidgetsBindingObserver {
               height: 144,
               child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
+                clipBehavior: Clip.none,
                 child: Row(children: cards),
               ),
             ),
@@ -214,52 +216,59 @@ class _CardState extends State<_Card> {
 
   @override
   Widget build(BuildContext context) {
-    final ink = _focused ? Colors.black : Colors.white;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 4),
       child: InkWell(
         focusColor: Colors.transparent,
         onFocusChange: (on) => setState(() => _focused = on),
         onTap: widget.onPressed,
-        child: Container(
-          width: 208,
-          height: 144,
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: _focused ? Colors.white : const Color(0xFF1A1F27),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(widget.icon, size: 34, color: accent),
-              const Spacer(),
-              Text(
-                widget.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: ink),
-              ),
-              const SizedBox(height: 3),
-              Text(
-                widget.detail,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 12, color: ink.withValues(alpha: 0.7)),
-              ),
-              const SizedBox(height: 8),
-              SizedBox(
-                height: 4,
-                child: widget.used == null
-                    ? null
-                    : LinearProgressIndicator(
-                        value: widget.used,
-                        color: accent,
-                        backgroundColor: ink.withValues(alpha: 0.2),
-                      ),
-              ),
-            ],
-          ),
+        child: Lit(on: _focused, builder: _face),
+      ),
+    );
+  }
+
+  Widget _face(BuildContext context, double light) {
+    final ink = inkOn(light);
+    return Transform.scale(
+      scale: 1 + 0.03 * light,
+      child: Container(
+        width: 208,
+        height: 144,
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: Color.lerp(const Color(0xFF1A1F27), Colors.white, light),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(widget.icon, size: 34, color: accent),
+            const Spacer(),
+            Text(
+              widget.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: ink),
+            ),
+            const SizedBox(height: 3),
+            Text(
+              widget.detail,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12, color: ink.withValues(alpha: 0.7)),
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              height: 4,
+              child: widget.used == null
+                  ? null
+                  : LinearProgressIndicator(
+                      value: widget.used,
+                      color: accent,
+                      backgroundColor: ink.withValues(alpha: 0.2),
+                    ),
+            ),
+          ],
         ),
       ),
     );

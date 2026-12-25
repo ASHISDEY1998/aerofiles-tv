@@ -3,8 +3,35 @@ import 'package:flutter/material.dart';
 import 'dialogs.dart';
 import 'home.dart';
 import 'main.dart';
+import 'motion.dart';
 import 'server.dart';
 import 'store.dart';
+
+/// Edit or delete the saved server.
+Future<void> serverMenu(BuildContext context, Store store, ServerConfig config) async {
+  final edit = await choose<bool>(
+    context,
+    'Server ${config.host}',
+    [(Icons.edit, 'Edit', true), (Icons.delete, 'Delete', false)],
+    text: 'Saved on this TV. The app connects by itself when it opens.',
+  );
+  if (edit == null || !context.mounted) return;
+  if (edit) {
+    await Navigator.push(context, page(SetupScreen(store: store, config: config)));
+    return;
+  }
+  final yes = await confirm(
+    context,
+    'Delete the server ${config.host}?',
+    'This TV forgets the address, username and password. '
+        'The files on the server and your watch progress stay.',
+    'Delete',
+  );
+  if (!yes) return;
+  await store.removeServer();
+  if (!context.mounted) return;
+  Navigator.of(context).pushAndRemoveUntil(page(HomeScreen(store: store)), (_) => false);
+}
 
 /// Address and login of the server. Each line opens its own box, so the arrows never get caught
 /// inside a text field.
@@ -19,10 +46,11 @@ class SetupScreen extends StatefulWidget {
 }
 
 class _SetupScreenState extends State<SetupScreen> {
-  late String _host = widget.config?.host ?? '';
-  late String _folder = widget.config?.folder ?? '';
-  late String _user = widget.config?.user ?? '';
-  late String _password = widget.config?.password ?? '';
+  late final _start = widget.config ?? widget.store.draft;
+  late String _host = _start?.host ?? '';
+  late String _folder = _start?.folder ?? '';
+  late String _user = _start?.user ?? '';
+  late String _password = _start?.password ?? '';
   bool _busy = false;
   String _problem = '';
 
@@ -33,8 +61,13 @@ class _SetupScreenState extends State<SetupScreen> {
     bool secret = false,
   }) async {
     final text = await askText(context, label, now, secret: secret);
-    if (text != null && mounted) setState(() => set(secret ? text : text.trim()));
+    if (text == null || !mounted) return;
+    setState(() => set(secret ? text : text.trim()));
+    if (widget.config == null) widget.store.draft = _typed;
   }
+
+  ServerConfig get _typed =>
+      ServerConfig(host: _host, folder: cleanPath(_folder), user: _user, password: _password);
 
   Future<void> _connect() async {
     if (_busy) return;
@@ -43,16 +76,15 @@ class _SetupScreenState extends State<SetupScreen> {
       _busy = true;
       _problem = '';
     });
-    final server = Server(
-      ServerConfig(host: _host, folder: cleanPath(_folder), user: _user, password: _password),
-    );
+    final server = Server(_typed);
     try {
       await server.list(server.root);
       await widget.store.saveServer(server.config);
+      widget.store.draft = null;
       if (!mounted) return server.close().ignore();
       Navigator.of(
         context,
-      ).pushAndRemoveUntil(cut(HomeScreen(store: widget.store, server: server)), (_) => false);
+      ).pushAndRemoveUntil(page(HomeScreen(store: widget.store, server: server)), (_) => false);
     } catch (e) {
       server.close().ignore();
       if (mounted) {

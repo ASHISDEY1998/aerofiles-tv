@@ -237,6 +237,7 @@ void main() {
       for (var i = 0; i < times; i++) {
         await tester.sendKeyEvent(key);
         await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
         final row = FocusManager.instance.primaryFocus!.rect;
         expect(row.top >= list.top - 1 && row.bottom <= list.bottom + 1, isTrue, reason: '$i $row');
       }
@@ -246,5 +247,25 @@ void main() {
     expect(find.text('file 40.txt').hitTestable(), findsOneWidget);
     await go(LogicalKeyboardKey.arrowUp, 39);
     expect(find.text('file 1.txt').hitTestable(), findsOneWidget);
+
+    // Held down, the scrolling keeps up
+    for (final (key, last) in [
+      (LogicalKeyboardKey.arrowDown, 'file 40.txt'),
+      (LogicalKeyboardKey.arrowUp, 'file 1.txt'),
+    ]) {
+      for (var i = 0; i < 39; i++) {
+        await tester.sendKeyEvent(key);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        final row = FocusManager.instance.primaryFocus!.rect;
+        expect(
+          row.top > list.top - 110 && row.bottom < list.bottom + 110,
+          isTrue,
+          reason: '$i $row',
+        );
+      }
+      await tester.pumpAndSettle();
+      expect(find.text(last).hitTestable(), findsOneWidget);
+    }
   });
 }

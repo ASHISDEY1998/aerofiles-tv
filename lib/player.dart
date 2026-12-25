@@ -6,36 +6,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 
+import 'controls.dart';
 import 'files.dart';
-import 'library.dart';
 import 'main.dart';
+import 'motion.dart';
 import 'server.dart';
 import 'store.dart';
 
-String clock(Duration d) {
-  String two(int n) => n.toString().padLeft(2, '0');
-  final rest = '${two(d.inMinutes % 60)}:${two(d.inSeconds % 60)}';
-  return d.inHours > 0 ? '${d.inHours}:$rest' : rest;
-}
-
-/// `Show A · S1 E2 · The Reply` or `The Film`.
-String videoTitle(Entry video) {
-  final e = readEpisode(video);
-  if (e == null) return readName(video.title).$1;
-  return e.show.isEmpty ? episodeLabel(video) : '${e.show} · ${episodeLabel(video)}';
-}
-
-/// `S1 E2 · The Reply`, as far as the file name tells.
-String episodeLabel(Entry video) {
-  final e = readEpisode(video);
-  if (e == null) return video.title;
-  final number = '${e.season == null ? '' : 'S${e.season} '}E${e.number}';
-  return e.title.isEmpty ? number : '$number · ${e.title}';
-}
-
 /// Plays [videos] one after another, starting with [first].
 ///
-/// OK pauses, left and right jump, up or down opens the buttons, Back closes.
+/// OK pauses, left and right jump, up or down opens the buttons, Back closes. While "Skip intro"
+/// or the next video is offered, OK takes the offer.
 class PlayerScreen extends StatefulWidget {
   const PlayerScreen({
     super.key,
@@ -43,12 +24,16 @@ class PlayerScreen extends StatefulWidget {
     required this.files,
     required this.videos,
     required this.first,
+    this.about,
   });
 
   final Store store;
   final Files files;
   final List<Entry> videos;
   final Entry first;
+
+  /// Names and pictures from the catalogue.
+  final About Function(Entry video)? about;
 
   @override
   State<PlayerScreen> createState() => _PlayerScreenState();
@@ -63,8 +48,17 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   final _screen = FocusNode(skipTraversal: true); // Or the arrows land on it, between two buttons
   final _playButton = FocusNode();
   static const _diagnose = bool.fromEnvironment('DIAG');
-  Timer? _hide, _jump, _save, _reports;
+  Timer? _hide, _jump, _save, _reports, _pulse;
   Duration? _target;
+  Duration _from = Duration.zero; // Where a jump started
+  int _repeats = 0; // How long an arrow is held
+  IconData? _icon; // Shown for a moment on play and pause
+  int _second = -1;
+  List<Chapter> _chapters = const [];
+  bool _stay = false; // The next video was turned down
+  bool _resting = false; // Paused for a while: shows what this is
+  bool _soundSet = false, _subtitlesSet = false; // The remembered languages were applied
+  double _delay = 0; // Of the subtitles, in seconds
 
   /// The TV's video chip cannot decode this video, so mpv decodes and draws it.
   bool _software = false;
@@ -77,6 +71,17 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   String _problem = '';
 
   Entry get _now => widget.videos[_index];
+  bool get _hasNext => _index + 1 < widget.videos.length;
+  About _about(Entry v) => widget.about?.call(v) ?? About.file(v);
+
+  (String, Duration)? get _opening =>
+      _target != null ? null : openingAt(_chapters, _player.state.position, _player.state.duration);
+
+  bool get _offersNext {
+    final s = _player.state;
+    final from = nextFrom(_chapters, s.duration);
+    return _hasNext && !_stay && _target == null && from != null && s.position >= from;
+  }
 
   @override
   void initState() {
@@ -93,14 +98,23 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     _subs.addAll([
       s.playing.listen((on) {
         channel.invokeMethod('audioFocus', on).ignore();
+        _resting = false;
         _show();
       }),
       s.buffering.listen((_) => _refresh()),
-      s.position.listen((_) {
-        if (_info) _refresh();
+      s.position.listen((at) {
+        if (at.inSeconds == _second) return; // Drawing more often costs frames
+        _second = at.inSeconds;
+        if (_info || _chapters.isNotEmpty || _offersNext) _refresh();
+      }),
+      s.duration.listen((length) {
+        if (length > Duration.zero) _readChapters(_now);
       }),
       s.videoParams.listen((_) => _refresh()),
-      s.tracks.listen((_) => _refresh()),
+      s.tracks.listen((_) {
+        _useLanguages();
+        _refresh();
+      }),
       s.subtitle.listen((_) => _refresh()),
       s.completed.listen((done) {
         if (done) _finished();
@@ -219,6 +233,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     final video = _now;
     _problem = '';
     _target = null;
+    _chapters = const [];
+    _stay = _resting = _soundSet = _subtitlesSet = false;
+    _jump?.cancel();
     _show();
     try {
       await _ready;
@@ -232,6 +249,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       }
       await _player.open(Media(address, start: widget.store.progress[video.path]?.position));
       _checkPicture();
+      if (_delay != 0) _setDelay(0); // It belonged to the last file
       await _addSubtitles(video);
     } catch (e) {
       _problem = explain(e);
@@ -257,6 +275,60 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     }
   }
 
+  Future<void> _readChapters(Entry video) async {
+    Future<String> get(String name) async =>
+        await _native.getProperty('chapter-list/$name', waitForInitialization: false) as String;
+    final found = <Chapter>[];
+    final count = int.tryParse(await get('count')) ?? 0;
+    for (var i = 0; i < count && i < 100; i++) {
+      final start = double.tryParse(await get('$i/time')) ?? 0;
+      found.add(Chapter(await get('$i/title'), Duration(milliseconds: (start * 1000).round())));
+    }
+    if (_gone || _now != video) return;
+    _chapters = found;
+    _refresh();
+  }
+
+  static List<T> _real<T>(List<T> tracks, String Function(T) id) => [
+    for (final t in tracks)
+      if (id(t) != 'auto' && id(t) != 'no') t,
+  ];
+
+  List<AudioTrack> get _sounds => _real(_player.state.tracks.audio, (t) => t.id);
+  List<SubtitleTrack> get _subtitles => _real(_player.state.tracks.subtitle, (t) => t.id);
+
+  String _language(String? language, String? title) => trackLanguage(language, title, _now.title);
+
+  /// The languages chosen last time, where this video has them.
+  void _useLanguages() {
+    if (_gone) return;
+    final sound = widget.store.soundLanguage, subtitles = widget.store.subtitleLanguage;
+    if (!_soundSet && sound.isNotEmpty) {
+      for (final t in _sounds) {
+        if (_language(t.language, t.title) != sound) continue;
+        _soundSet = true;
+        _player.setAudioTrack(t).ignore();
+        break;
+      }
+    }
+    if (!_subtitlesSet && subtitles == 'off' && _subtitles.isNotEmpty) {
+      _subtitlesSet = true; // mpv turns some on by itself
+      _player.setSubtitleTrack(SubtitleTrack.no()).ignore();
+    } else if (!_subtitlesSet && subtitles.isNotEmpty) {
+      for (final t in _subtitles) {
+        if (_language(t.language, t.title) != subtitles) continue;
+        _subtitlesSet = true;
+        _player.setSubtitleTrack(t).ignore();
+        break;
+      }
+    }
+  }
+
+  void _setDelay(double seconds) {
+    _delay = seconds;
+    _set({'sub-delay': seconds.toStringAsFixed(1)}).ignore();
+  }
+
   void _remember() {
     if (_target != null || _player.state.position == Duration.zero) return;
     widget.store.saveProgress(_now.path, _player.state.position, _player.state.duration).ignore();
@@ -271,7 +343,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       return _show();
     }
     _remember();
-    if (_index + 1 < widget.videos.length) {
+    if (_hasNext && !_stay) {
       _index++;
       _open();
     } else if (mounted) {
@@ -291,7 +363,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   void _seek(int seconds) {
     final length = _player.state.duration;
     if (length <= Duration.zero) return;
-    var to = (_target ?? _player.state.position) + Duration(seconds: seconds);
+    if (_target == null) _from = _player.state.position;
+    var to = (_target ?? _from) + Duration(seconds: seconds);
     if (to < Duration.zero) to = Duration.zero;
     if (to > length - const Duration(seconds: 2)) to = length - const Duration(seconds: 2);
     _target = to;
@@ -300,7 +373,33 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     _jump = Timer(const Duration(milliseconds: 400), () async {
       await _player.seek(to);
       if (_target == to) _target = null;
+      _refresh();
     });
+  }
+
+  KeyEventResult _arrow(KeyEvent event, int direction) {
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    _repeats = event is KeyRepeatEvent ? _repeats + 1 : 0;
+    _seek(direction * seekStep(_repeats));
+    return KeyEventResult.handled;
+  }
+
+  void _playOrPause() {
+    _icon = _player.state.playing ? Icons.pause : Icons.play_arrow;
+    _pulse?.cancel();
+    _pulse = Timer(const Duration(milliseconds: 700), () {
+      _icon = null;
+      _refresh();
+    });
+    _player.playOrPause();
+  }
+
+  void _restart() {
+    _target = null;
+    _jump?.cancel();
+    _player.seek(Duration.zero);
+    _player.play();
+    _close();
   }
 
   void _refresh() {
@@ -319,7 +418,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     }
     _hide?.cancel();
     _hide = Timer(const Duration(seconds: 5), () {
-      if (_player.state.playing && _problem.isEmpty) _close();
+      if (_problem.isNotEmpty || ModalRoute.of(context)?.isCurrent != true) return;
+      _resting = !_player.state.playing && _player.state.duration > Duration.zero;
+      if (_player.state.playing || _resting) _close();
     });
   }
 
@@ -333,8 +434,10 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     if (event is KeyUpEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
     final held = event is KeyRepeatEvent;
+    final ok = key == LogicalKeyboardKey.select || key == LogicalKeyboardKey.enter;
+    _resting = false;
     if (key == LogicalKeyboardKey.mediaPlayPause) {
-      if (!held) _player.playOrPause();
+      if (!held) _playOrPause();
     } else if (key == LogicalKeyboardKey.mediaPlay) {
       _player.play();
     } else if (key == LogicalKeyboardKey.mediaPause || key == LogicalKeyboardKey.mediaStop) {
@@ -351,77 +454,146 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       _show(); // The buttons use the arrows and OK themselves
       return KeyEventResult.ignored;
     } else if (key == LogicalKeyboardKey.arrowRight) {
-      _seek(held ? 30 : 10);
+      return _arrow(event, 1);
     } else if (key == LogicalKeyboardKey.arrowLeft) {
-      _seek(held ? -30 : -10);
+      return _arrow(event, -1);
     } else if (key == LogicalKeyboardKey.arrowUp || key == LogicalKeyboardKey.arrowDown) {
       _show(buttons: true);
-    } else if (key == LogicalKeyboardKey.select || key == LogicalKeyboardKey.enter) {
+    } else if (ok) {
       if (held) return KeyEventResult.handled;
-      _problem.isEmpty ? _player.playOrPause() : _open();
+      if (_problem.isNotEmpty) {
+        _open();
+      } else if (_opening case (_, final end)?) {
+        _from = _player.state.position;
+        _player.seek(end);
+      } else if (_offersNext) {
+        _skip(1);
+      } else {
+        _playOrPause();
+      }
     } else {
       return KeyEventResult.ignored;
     }
     return KeyEventResult.handled;
   }
 
-  Future<void> _choose(String title, List<(String, bool, VoidCallback)> options) async {
-    _hide?.cancel();
-    final chosen = await showDialog<VoidCallback>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(title, style: const TextStyle(fontSize: 18)),
-        content: SizedBox(
-          width: 420,
-          child: ListView(
-            shrinkWrap: true,
-            children: [
-              for (final (name, on, set) in options)
-                TvRow(
-                  icon: on ? Icons.radio_button_checked : Icons.radio_button_off,
-                  title: name,
-                  autofocus: on,
-                  onPressed: () => Navigator.pop(context, set),
-                ),
-            ],
-          ),
+  /// Panels stay open while something is tried out: the video goes on beside them.
+  Future<void> _side(String title, List<Widget> Function(VoidCallback changed) rows) async {
+    await showSide<void>(
+      context,
+      title,
+      (_) => StatefulBuilder(
+        builder: (_, set) => ListView(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 27),
+          children: rows(() => set(() {})),
         ),
       ),
     );
-    chosen?.call();
     _show();
   }
 
-  static String _trackName(String id, String? title, String? language) {
-    final parts = [title, language].whereType<String>().where((s) => s.isNotEmpty);
-    return parts.isEmpty ? 'Track $id' : parts.join(' · ');
+  static Widget _option(String name, bool on, VoidCallback choose, {bool autofocus = false}) =>
+      TvRow(
+        icon: on ? Icons.radio_button_checked : Icons.radio_button_off,
+        title: name,
+        autofocus: autofocus,
+        onPressed: choose,
+      );
+
+  static Widget _heading(String text) => Padding(
+    padding: const EdgeInsets.fromLTRB(8, 14, 8, 4),
+    child: Text(text, style: const TextStyle(fontSize: 14, color: Colors.white70)),
+  );
+
+  Future<void> _chooseSound() async {
+    final sounds = _sounds, subtitles = _subtitles;
+    // What mpv plays: it may have picked a track by itself
+    var sound = await _native.getProperty('aid', waitForInitialization: false) as String;
+    var subtitle = await _native.getProperty('sid', waitForInitialization: false) as String;
+    if (!mounted || _gone) return;
+    if (!subtitles.any((t) => t.id == subtitle)) subtitle = 'no';
+    String name(String id, String? title, String? language) =>
+        trackName(id, title, _language(language, title));
+    await _side(
+      'Sound and subtitles',
+      (changed) => [
+        _heading('Sound'),
+        for (final t in sounds)
+          _option(name(t.id, t.title, t.language), t.id == sound, autofocus: t.id == sound, () {
+            _soundSet = true;
+            _player.setAudioTrack(t);
+            widget.store.setSoundLanguage(_language(t.language, t.title));
+            sound = t.id;
+            changed();
+          }),
+        _heading('Subtitles'),
+        _option('Off', subtitle == 'no', autofocus: !sounds.any((t) => t.id == sound), () {
+          _subtitlesSet = true;
+          _player.setSubtitleTrack(SubtitleTrack.no());
+          widget.store.setSubtitleLanguage('off');
+          subtitle = 'no';
+          changed();
+        }),
+        for (final t in subtitles)
+          _option(name(t.id, t.title, t.language), t.id == subtitle, () {
+            _subtitlesSet = true;
+            _player.setSubtitleTrack(t);
+            widget.store.setSubtitleLanguage(_language(t.language, t.title));
+            subtitle = t.id;
+            changed();
+          }),
+        if (subtitles.isNotEmpty) ...[
+          _heading('Subtitle size'),
+          for (final (i, name) in ['Small', 'Medium', 'Large'].indexed)
+            _option(name, widget.store.subtitleSize == i, () {
+              widget.store.setSubtitleSize(i);
+              changed();
+              _refresh();
+            }),
+          _heading('Subtitle timing'),
+          for (final (label, by) in [('Show earlier', -0.5), ('Show later', 0.5)])
+            TvRow(
+              icon: by < 0 ? Icons.remove : Icons.add,
+              title: label,
+              detail: _delay == 0 ? '' : '${_delay > 0 ? '+' : ''}$_delay s',
+              onPressed: () {
+                _setDelay(_delay + by);
+                changed();
+              },
+            ),
+        ],
+      ],
+    );
   }
 
-  void _chooseSubtitles() {
-    final now = _player.state.track.subtitle;
-    final tracks = _player.state.tracks.subtitle.where((t) => t.id != 'auto' && t.id != 'no');
-    _choose('Subtitles', [
-      (
-        'Off',
-        now.id == 'no' || now.id == 'auto',
-        () => _player.setSubtitleTrack(SubtitleTrack.no()),
-      ),
-      for (final t in tracks)
-        (_trackName(t.id, t.title, t.language), t == now, () => _player.setSubtitleTrack(t)),
-    ]);
-  }
+  void _chooseSpeed() => _side(
+    'Speed',
+    (changed) => [
+      for (final rate in const [0.5, 0.75, 1.0, 1.25, 1.5, 2.0])
+        _option(rate == 1 ? 'Normal' : '${rate}x', _rate == rate, autofocus: _rate == rate, () {
+          _rate = rate;
+          _player.setRate(rate);
+          changed();
+        }),
+    ],
+  );
 
-  void _chooseAudio() {
-    final now = _player.state.track.audio;
-    final tracks = _player.state.tracks.audio.where((t) => t.id != 'auto' && t.id != 'no').toList();
-    _choose('Sound', [
-      for (final (i, t) in tracks.indexed)
-        (
-          _trackName(t.id, t.title, t.language),
-          t == now || (now.id == 'auto' && i == 0),
-          () => _player.setAudioTrack(t),
-        ),
-    ]);
+  double _rate = 1;
+
+  Future<void> _chooseEpisode() async {
+    final chosen = await chooseEpisode(
+      context,
+      [for (final v in widget.videos) _about(v)],
+      _index,
+      (i) {
+        final path = widget.videos[i].path;
+        return widget.store.progress[path]?.fraction ??
+            (widget.store.watched.contains(path) ? 1 : null);
+      },
+    );
+    if (!mounted) return;
+    if (chosen != null && chosen != _index) return _skip(chosen - _index);
+    _show();
   }
 
   /// Tells the native layer where the picture goes.
@@ -473,7 +645,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     _remember();
     _gone = true;
     WidgetsBinding.instance.removeObserver(this);
-    for (final t in [_hide, _jump, _save, _reports, _check]) {
+    for (final t in [_hide, _jump, _save, _reports, _check, _pulse]) {
       t?.cancel();
     }
     for (final s in _subs) {
@@ -523,10 +695,17 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     if (!_gone) WidgetsBinding.instance.addPostFrameCallback((_) => _place());
     final s = _player.state;
     final at = _target ?? s.position;
+    final jump = _target == null ? 0 : (at - _from).inSeconds;
+    final opening = _opening;
+    final offersNext = opening == null && _offersNext;
+    final buttons = _buttons; // Not read later: the controls leave as they were
+    final quiet = !_buttons && !_resting && _problem.isEmpty;
     return PopScope(
-      canPop: !_buttons,
+      canPop: !_buttons && !offersNext,
       onPopInvokedWithResult: (left, _) {
-        if (!left) _close();
+        if (left) return _remember(); // Before the page below looks for it
+        if (!_buttons) _stay = true;
+        _close();
       },
       child: Focus(
         focusNode: _screen,
@@ -537,18 +716,20 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
           child: Stack(
             fit: StackFit.expand,
             children: [
-              if (s.subtitle.any((line) => line.isNotEmpty))
+              if (!_resting && s.subtitle.any((line) => line.isNotEmpty))
                 Align(
                   alignment: Alignment.bottomCenter,
-                  child: Padding(
-                    padding: EdgeInsets.fromLTRB(80, 0, 80, _buttons ? 165 : (_info ? 115 : 36)),
+                  child: AnimatedPadding(
+                    duration: motion(context, 200),
+                    curve: Curves.easeOutCubic,
+                    padding: EdgeInsets.fromLTRB(80, 0, 80, _buttons ? 160 : (_info ? 90 : 36)),
                     child: Text(
                       s.subtitle.where((line) => line.isNotEmpty).join('\n'),
                       textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        fontSize: 26,
+                      style: TextStyle(
+                        fontSize: const [20.0, 26.0, 34.0][widget.store.subtitleSize],
                         height: 1.25,
-                        shadows: [
+                        shadows: const [
                           Shadow(blurRadius: 3),
                           Shadow(offset: Offset(1.5, 1.5), blurRadius: 2),
                           Shadow(offset: Offset(-1, -1), blurRadius: 2),
@@ -557,7 +738,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                     ),
                   ),
                 ),
-              if (s.buffering && _problem.isEmpty) const Center(child: CircularProgressIndicator()),
+              if (_resting)
+                Arrive(ms: 450, child: PausedView(_about(_now), left: s.duration - s.position)),
               if (_problem.isNotEmpty)
                 Center(
                   child: Text(
@@ -565,76 +747,72 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                     textAlign: TextAlign.center,
                     style: const TextStyle(fontSize: 20),
                   ),
-                ),
-              if (_info)
+                )
+              else if (jump != 0)
                 Align(
-                  alignment: Alignment.bottomCenter,
+                  alignment: Alignment(jump > 0 ? 0.6 : -0.6, 0),
+                  child: Text(
+                    '${jump > 0 ? '+' : '-'}${jump.abs() < 60 ? '${jump.abs()} s' : clock(Duration(seconds: jump.abs()))}',
+                    style: const TextStyle(
+                      fontSize: 34,
+                      fontWeight: FontWeight.w700,
+                      shadows: [Shadow(blurRadius: 6)],
+                    ),
+                  ),
+                )
+              else if (s.buffering)
+                const Center(child: CircularProgressIndicator())
+              else if (_icon != null)
+                Center(
                   child: Container(
-                    padding: const EdgeInsets.fromLTRB(48, 40, 48, 27),
-                    decoration: const BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [Colors.transparent, Color(0xE6000000)],
-                      ),
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          videoTitle(_now),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 20),
-                        ),
-                        const SizedBox(height: 10),
-                        Row(
-                          children: [
-                            Icon(s.playing ? Icons.play_arrow : Icons.pause, size: 22),
-                            const SizedBox(width: 10),
-                            Text(clock(at)),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: LinearProgressIndicator(
-                                value: s.duration > Duration.zero
-                                    ? (at.inMilliseconds / s.duration.inMilliseconds).clamp(0, 1)
-                                    : 0,
-                                backgroundColor: Colors.white24,
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Text(clock(s.duration)),
-                          ],
-                        ),
-                        if (_buttons) ...[
-                          const SizedBox(height: 12),
-                          Row(
-                            children: [
-                              _Button(Icons.skip_previous, 'Previous', () => _skip(-1)),
-                              _Button(
-                                s.playing ? Icons.pause : Icons.play_arrow,
-                                s.playing ? 'Pause' : 'Play',
-                                _player.playOrPause,
-                                focusNode: _playButton,
-                              ),
-                              _Button(Icons.skip_next, 'Next', () => _skip(1)),
-                              const Spacer(),
-                              _Button(Icons.subtitles, 'Subtitles', _chooseSubtitles),
-                              _Button(Icons.audiotrack, 'Sound', _chooseAudio),
-                              _Button(
-                                Icons.aspect_ratio,
-                                _fill ? 'Whole picture' : 'Fill screen',
-                                () {
-                                  setState(() => _fill = !_fill);
-                                  _set({'panscan': _fill ? '1' : '0'}); // Counts in software mode
-                                },
-                              ),
-                            ],
+                    padding: const EdgeInsets.all(16),
+                    decoration: const BoxDecoration(color: Colors.black54, shape: BoxShape.circle),
+                    child: Icon(_icon, size: 48),
+                  ),
+                ),
+              Presence(
+                shown: _info,
+                builder: (inside) => Controls(
+                  inside: inside,
+                  about: _about(_now),
+                  at: at,
+                  length: s.duration,
+                  loaded: s.buffer,
+                  playing: s.playing,
+                  speed: _rate,
+                  fill: _fill,
+                  now: DateTime.now(),
+                  buttons: buttons,
+                  seeking: _target != null,
+                  playNode: _playButton,
+                  onPlay: _playOrPause,
+                  onSeek: _arrow,
+                  onRestart: _restart,
+                  onPrevious: _index > 0 ? () => _skip(-1) : null,
+                  onNext: _hasNext ? () => _skip(1) : null,
+                  onEpisodes: widget.videos.length > 1 ? _chooseEpisode : null,
+                  onSound: _chooseSound,
+                  onSpeed: _chooseSpeed,
+                  onFill: () {
+                    setState(() => _fill = !_fill);
+                    _set({'panscan': _fill ? '1' : '0'}); // Counts in software mode
+                  },
+                ),
+              ),
+              if (quiet && (opening != null || offersNext))
+                Positioned(
+                  right: 48,
+                  bottom: _info ? 96 : 40,
+                  child: Arrive(
+                    key: ValueKey(opening == null),
+                    from: const Offset(40, 0),
+                    ms: 320,
+                    child: opening != null
+                        ? OkHint(opening.$1)
+                        : NextCard(
+                            _about(widget.videos[_index + 1]),
+                            left: (s.duration - s.position) * (1 / _rate),
                           ),
-                        ],
-                      ],
-                    ),
                   ),
                 ),
             ],
@@ -643,33 +821,4 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       ),
     );
   }
-}
-
-class _Button extends StatelessWidget {
-  const _Button(this.icon, this.label, this.onPressed, {this.focusNode});
-
-  final IconData icon;
-  final String label;
-  final VoidCallback onPressed;
-  final FocusNode? focusNode;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(right: 8),
-    child: TextButton.icon(
-      focusNode: focusNode,
-      onPressed: onPressed,
-      icon: Icon(icon, size: 20),
-      label: Text(label),
-      style: ButtonStyle(
-        foregroundColor: WidgetStateProperty.resolveWith(
-          (s) => s.contains(WidgetState.focused) ? Colors.black : Colors.white,
-        ),
-        backgroundColor: WidgetStateProperty.resolveWith(
-          (s) => s.contains(WidgetState.focused) ? Colors.white : Colors.white10,
-        ),
-        overlayColor: const WidgetStatePropertyAll(Colors.transparent),
-      ),
-    ),
-  );
 }

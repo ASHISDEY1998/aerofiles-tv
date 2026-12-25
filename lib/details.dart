@@ -3,7 +3,8 @@ import 'package:flutter/material.dart';
 import 'info.dart';
 import 'library.dart';
 import 'look.dart';
-import 'main.dart';
+import 'controls.dart';
+import 'motion.dart';
 import 'player.dart';
 import 'server.dart';
 import 'store.dart';
@@ -65,12 +66,13 @@ class _DetailsScreenState extends State<DetailsScreen> {
     if (fromStart) widget.store.progress.remove(video.path);
     await Navigator.push(
       context,
-      cut(
+      curtain<void>(
         PlayerScreen(
           store: widget.store,
           files: widget.server,
           videos: _title.videos,
           first: video,
+          about: (v) => About.of(_title, widget.info, v),
         ),
       ),
     );
@@ -205,6 +207,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
                         key: ValueKey(_season),
                         controller: _scroll,
                         scrollDirection: Axis.horizontal,
+                        clipBehavior: Clip.none, // The chosen one grows
                         padding: const EdgeInsets.symmetric(horizontal: 44),
                         itemExtent: Tile.width,
                         itemCount: t.seasons[_season].episodes.length,

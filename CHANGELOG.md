@@ -2,6 +2,20 @@
 
 Newest first. Versions follow [Semantic Versioning](https://semver.org).
 
+## 1.0.0
+
+The first stable version. New since 1.0.0-beta.1:
+
+- Smooth motion with the remote: the chosen picture grows, lists glide, backgrounds dissolve, and
+  pages and player controls come in softly. Off where the TV is set to remove animations.
+- New player: a time bar to move on, round buttons, an episode list with pictures, sound and
+  subtitles in a side panel, subtitle size and timing, and speed.
+- "Skip intro" for files with named chapters, and a card for the next episode near the end.
+- Pausing shows what is being watched. The languages chosen are used for the next video too.
+- Edit or delete the saved server under Settings, Server.
+- Leaving the server screen no longer loses what was typed.
+- A beta version now has Beta versions turned on by itself.
+
 ## 1.0.0-beta.1
 
 - Film and series library with pictures, IMDb ratings, descriptions, seasons and "Continue watching".

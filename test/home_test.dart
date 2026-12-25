@@ -2,6 +2,7 @@ import 'package:aerofiles_tv/control.dart';
 import 'package:aerofiles_tv/home.dart';
 import 'package:aerofiles_tv/look.dart';
 import 'package:aerofiles_tv/server.dart';
+import 'package:aerofiles_tv/setup.dart';
 import 'package:aerofiles_tv/store.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -147,5 +148,82 @@ void main() {
     expect(find.text('Movies'), findsNothing);
     await press(tester, LogicalKeyboardKey.arrowDown);
     expect(focused<Pill>(), isNull);
+  });
+
+  testWidgets('the saved server can be edited and deleted', (tester) async {
+    SharedPreferences.setMockInitialValues({'host': 'nas', 'user': 'me', 'beta': true});
+    final store = await Store.open();
+    final config = (await store.server())!;
+    Future<void> menu() async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => TextButton(
+              autofocus: true,
+              onPressed: () => serverMenu(context, store, config),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await press(tester, LogicalKeyboardKey.select);
+      expect(find.text('Server nas'), findsOneWidget);
+    }
+
+    await menu();
+    await press(tester, LogicalKeyboardKey.select);
+    expect(find.byType(SetupScreen), findsOneWidget);
+    expect(find.text('me'), findsOneWidget);
+
+    // Delete asks first, with Cancel selected
+    await menu();
+    await press(tester, LogicalKeyboardKey.arrowDown);
+    await press(tester, LogicalKeyboardKey.select);
+    await press(tester, LogicalKeyboardKey.select);
+    expect(await store.server(), isNotNull);
+
+    await menu();
+    await press(tester, LogicalKeyboardKey.arrowDown);
+    await press(tester, LogicalKeyboardKey.select);
+    await press(tester, LogicalKeyboardKey.arrowDown);
+    await press(tester, LogicalKeyboardKey.select);
+    expect(await store.server(), isNull);
+    expect(store.beta, isTrue);
+    expect(find.byType(HomeScreen), findsOneWidget);
+  });
+
+  testWidgets('details typed for a new server survive leaving the screen', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final store = await Store.open();
+    const saved = ServerConfig(host: 'nas', folder: '', user: '', password: '');
+    Future<void> show([ServerConfig? config]) async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SetupScreen(store: store, config: config),
+        ),
+      );
+      await tester.pump();
+    }
+
+    Future<void> type(String text) async {
+      await press(tester, LogicalKeyboardKey.select);
+      await tester.enterText(find.byType(TextField), text);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+    }
+
+    await show();
+    await type('10.0.0.5');
+    await show();
+    expect(find.text('10.0.0.5'), findsOneWidget);
+    // Editing a saved server always starts from what is saved
+    await show(saved);
+    expect(find.text('nas'), findsOneWidget);
+    await type('other');
+    await show(saved);
+    expect(find.text('nas'), findsOneWidget);
   });
 }

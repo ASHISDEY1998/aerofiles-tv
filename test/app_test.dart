@@ -1,7 +1,7 @@
 import 'package:aerofiles_tv/main.dart';
 import 'package:aerofiles_tv/look.dart';
 import 'package:aerofiles_tv/byte_range.dart';
-import 'package:aerofiles_tv/player.dart';
+import 'package:aerofiles_tv/controls.dart';
 import 'package:aerofiles_tv/server.dart';
 import 'package:aerofiles_tv/setup.dart';
 import 'package:aerofiles_tv/store.dart';
@@ -56,9 +56,10 @@ void main() {
 
   test('titles in the player', () {
     Entry v(String n) => Entry(path: 'x/$n', name: n, isFolder: false);
-    expect(videoTitle(v('First.Film.2020.1080p.mkv')), 'First Film');
-    expect(videoTitle(v('Show.A.S01E02.The.Reply.720p.mkv')), 'Show A · S1 E2 · The Reply');
-    expect(videoTitle(v('Episode 3.mp4')), 'E3');
+    expect(About.file(v('First.Film.2020.1080p.mkv')).title, 'First Film');
+    final e = About.file(v('Show.A.S01E02.The.Reply.720p.mkv'));
+    expect((e.title, e.label), ('Show A', 'S1 E2 · The Reply'));
+    expect(About.file(v('Episode 3.mp4')).title, 'E3');
   });
 
   test('time', () {

@@ -37,8 +37,22 @@ class Store {
   final progress = <String, Progress>{};
   late final watched = (_prefs.getStringList('watched') ?? const []).toSet();
 
-  bool get beta => _prefs.getBool('beta') ?? false;
+  /// Whether this version is a beta itself.
+  bool runsBeta = false;
+
+  /// Who installed a beta gets the next one too, until it is turned off.
+  bool get beta => _prefs.getBool('beta') ?? runsBeta;
   Future<void> setBeta(bool on) => _prefs.setBool('beta', on);
+
+  /// The languages chosen in the player, as it names them, or empty. Subtitles can be `off`.
+  String get soundLanguage => _prefs.getString('sound') ?? '';
+  Future<void> setSoundLanguage(String name) => _prefs.setString('sound', name);
+  String get subtitleLanguage => _prefs.getString('subtitles') ?? '';
+  Future<void> setSubtitleLanguage(String name) => _prefs.setString('subtitles', name);
+
+  /// 0 small, 1 medium, 2 large.
+  int get subtitleSize => (_prefs.getInt('subtitleSize') ?? 1).clamp(0, 2);
+  Future<void> setSubtitleSize(int size) => _prefs.setInt('subtitleSize', size);
 
   /// The update that was put off, so that it is not offered at every start.
   String? get later => _prefs.getString('later');
@@ -71,6 +85,17 @@ class Store {
     await _prefs.setString('user', c.user);
     await _prefs.setString('password', secret);
   }
+
+  /// Forgets the server and its login. Watch progress stays for when it is added again.
+  Future<void> removeServer() async {
+    draft = null;
+    for (final key in ['password', 'user', 'folder', 'host']) {
+      await _prefs.remove(key);
+    }
+  }
+
+  /// What was typed for a new server but not connected yet. Only until the app closes.
+  ServerConfig? draft;
 
   /// Forgets videos that were only just started or are as good as finished.
   Future<void> saveProgress(String path, Duration position, Duration length) async {

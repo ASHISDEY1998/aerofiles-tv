@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'cache.dart';
 import 'dialogs.dart';
 import 'main.dart';
+import 'motion.dart';
 import 'server.dart';
 import 'setup.dart';
 import 'store.dart';
@@ -91,7 +92,7 @@ class _SettingsTabState extends State<SettingsTab> {
     if (mounted) await tell(context, 'The cache is clean', '${sizeText(before)} freed.');
   }
 
-  Future<void> _go(Widget screen) => Navigator.push(context, cut(screen));
+  Future<void> _go(Widget screen) => Navigator.push(context, page(screen));
 
   Future<void> _text(String title, String asset) async {
     final text = await rootBundle.loadString(asset);
@@ -106,7 +107,10 @@ class _SettingsTabState extends State<SettingsTab> {
         icon: Icons.dns,
         title: 'Server',
         detail: widget.server?.config.host ?? 'Not connected',
-        onPressed: () => _go(SetupScreen(store: widget.store, config: widget.server?.config)),
+        onPressed: () => switch (widget.server) {
+          null => _go(SetupScreen(store: widget.store)),
+          final s => serverMenu(context, widget.store, s.config),
+        },
       ),
       TvRow(
         icon: Icons.system_update,
@@ -250,7 +254,7 @@ class _LicencesScreenState extends State<LicencesScreen> {
   }
 
   void _show(String title, String text) =>
-      Navigator.push(context, cut(TextScreen(title: title, text: text)));
+      Navigator.push(context, page(TextScreen(title: title, text: text)));
 
   @override
   Widget build(BuildContext context) {
