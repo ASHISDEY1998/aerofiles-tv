@@ -24,13 +24,22 @@ class ServerConfig {
 }
 
 class Entry {
-  const Entry({required this.path, required this.name, required this.isFolder, this.size = 0});
+  const Entry({
+    required this.path,
+    required this.name,
+    required this.isFolder,
+    this.size = 0,
+    this.added = 0,
+  });
 
   /// Starts with the share.
   final String path;
   final String name;
   final bool isFolder;
   final int size;
+
+  /// When it was put there, in seconds. 0 when unknown.
+  final int added;
 
   String get title => isFolder ? name : name.replaceFirst(RegExp(r'\.[^.]+$'), '');
 }
@@ -200,9 +209,18 @@ class Server extends Files {
     final items = await (await _pool(share)).listDirectory(inside);
     return [
       for (final i in items)
-        Entry(path: '$path/${i.name}', name: i.name, isFolder: i.isDirectory, size: i.stat.size),
+        Entry(
+          path: '$path/${i.name}',
+          name: i.name,
+          isFolder: i.isDirectory,
+          size: i.stat.size,
+          added: _seconds(i.stat.created) ?? _seconds(i.stat.modified) ?? 0,
+        ),
     ]..sort(compareEntries);
   }
+
+  /// Null for the zero dates of servers that do not know.
+  static int? _seconds(DateTime t) => t.year < 1990 ? null : t.millisecondsSinceEpoch ~/ 1000;
 
   /// How full the shared drives are. Two shares on one drive count once.
   Future<List<Disk>> space() async {

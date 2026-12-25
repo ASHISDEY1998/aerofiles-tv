@@ -57,6 +57,17 @@ class Library {
   /// Some folders were left out because there are too many.
   bool incomplete = false;
 
+  /// How many folders could not be read.
+  int closed = 0;
+
+  /// Every video and photo in it.
+  List<String> get paths => [
+    for (final t in [...movies, ...series])
+      for (final v in t.videos) v.path,
+    for (final a in albums)
+      for (final i in a.items) i.path,
+  ];
+
   bool get isEmpty => movies.isEmpty && series.isEmpty && albums.isEmpty;
 
   late final _owner = {
@@ -77,7 +88,33 @@ Future<Library> scan(
   String drive = '',
   void Function(int found)? progress,
 }) async {
-  var left = 3000, found = 0; // Folders: a whole drive by mistake must not take forever
+  final (tree, incomplete, closed) = await _readTree(files, root, drive, 3000, progress);
+  return sortOut(tree, drive: drive)
+    ..incomplete = incomplete
+    ..closed = closed;
+}
+
+/// The film or series that [video] on a pendrive belongs to, without reading the whole pendrive.
+Future<MediaTitle?> titleAround(Files files, String video) async {
+  String above(String path) => path.substring(0, path.lastIndexOf('/'));
+  var folder = above(video);
+  if (folder != files.root && _seasonFolder.hasMatch(_plain(folder.split('/').last))) {
+    folder = above(folder);
+  }
+  final (tree, _, _) = await _readTree(files, folder, files.name, 40, null);
+  final top = folder == files.root ? tree : Folder(above(folder), folders: [tree]);
+  return sortOut(top, drive: files.name).titleOf(video);
+}
+
+/// [left] is how many folders at most: a whole drive by mistake must not take forever.
+Future<(Folder, bool incomplete, int closed)> _readTree(
+  Files files,
+  String root,
+  String drive,
+  int left,
+  void Function(int found)? progress,
+) async {
+  var found = 0, closed = 0;
   var incomplete = false;
 
   Future<Folder> read(String path, int depth) async {
@@ -86,6 +123,7 @@ Future<Library> scan(
       items = await files.list(path);
     } catch (_) {
       if (path == root) rethrow;
+      closed++;
       return Folder(path); // One closed folder does not hide the others
     }
     final folders = <Folder>[];
@@ -110,7 +148,7 @@ Future<Library> scan(
     return Folder(path, folders: folders, videos: videos, images: images);
   }
 
-  return sortOut(await read(root, 0), drive: drive)..incomplete = incomplete;
+  return (await read(root, 0), incomplete, closed);
 }
 
 /// `VID_20260101_120000`, `PXL_…`, `IMG_1234`, `VID-20260101-WA0001`, `20260101_120000`

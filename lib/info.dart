@@ -8,6 +8,7 @@ import 'package:flutter/painting.dart';
 
 import 'library.dart';
 import 'server.dart';
+import 'store.dart';
 
 /// Cinemeta, the open catalogue behind Stremio: needs no account or key. It hears the names of the
 /// films and series, nothing else.
@@ -124,12 +125,14 @@ Map<String, dynamic>? pick(List<dynamic> found, String name, String year, {bool 
 
 /// Looks up films and series, and remembers the answers.
 class Catalog extends ChangeNotifier {
-  Catalog({Directory? folder}) : _folder = folder ?? Directory.systemTemp {
+  Catalog({this.store, Directory? folder}) : _folder = folder ?? Directory.systemTemp {
     try {
       _saved.addAll(jsonDecode(_file.readAsStringSync()) as Map<String, dynamic>);
     } catch (_) {} // Nothing saved yet
   }
 
+  /// Remembers what was matched by hand. The cache does not: it can be cleaned.
+  final Store? store;
   final Directory _folder;
   File get _file => File('${_folder.path}/titles.json');
 
@@ -139,10 +142,15 @@ class Catalog extends ChangeNotifier {
 
   static String _key(MediaTitle t) => '${t.isSeries ? 'series' : 'movie'}|${t.name}|${t.year}';
 
-  TitleInfo? of(MediaTitle t) => _read[_key(t)] ??= switch (_saved[_key(t)]) {
-    final Map<String, dynamic> j => TitleInfo.fromJson(j),
-    _ => null,
-  };
+  /// The id chosen by hand, empty for no details, null when nothing was chosen.
+  String? chosen(MediaTitle t) => store?.matches[_key(t)];
+
+  TitleInfo? of(MediaTitle t) => chosen(t) == ''
+      ? null
+      : _read[_key(t)] ??= switch (_saved[_key(t)]) {
+          final Map<String, dynamic> j => TitleInfo.fromJson(j),
+          _ => null,
+        };
 
   /// Asks for what is not known yet. Ratings are asked for again after a month, unknown titles
   /// after two days.
@@ -154,8 +162,11 @@ class Catalog extends ChangeNotifier {
     final open = [
       for (final t in [...library.movies, ...library.series])
         if (_saved[_key(t)] case final s
-            when s == null || now - (s['at'] as int) > (s['info'] == null ? 2 : 30) * 86400)
-          if (!onlySure || isPublic(t)) t,
+            when chosen(t) != '' &&
+                (_other(t, s) ||
+                    s == null ||
+                    now - (s['at'] as int) > (s['info'] == null ? 2 : 30) * 86400))
+          if (!onlySure || chosen(t) != null || isPublic(t)) t,
     ];
     if (open.isEmpty) return;
     var next = 0;
@@ -164,8 +175,7 @@ class Catalog extends ChangeNotifier {
         final t = open[next++];
         try {
           final info = await _find(t);
-          _saved[_key(t)] = {'at': now, ...?info?.toJson()};
-          _read.remove(_key(t));
+          _keep(t, info);
           if (!_closed) notifyListeners();
         } catch (e) {
           debugPrint('catalogue: $e'); // No internet: asked again next time
@@ -174,27 +184,83 @@ class Catalog extends ChangeNotifier {
     }
 
     await Future.wait([work(), work(), work()]);
+    await _write();
+  }
+
+  /// Saved details of another title than the one chosen by hand.
+  bool _other(MediaTitle t, dynamic saved) {
+    final id = chosen(t);
+    return id != null && (saved is! Map || (saved['info'] as Map?)?['id'] != id);
+  }
+
+  void _keep(MediaTitle t, TitleInfo? info) {
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    _saved[_key(t)] = {'at': now, ...?info?.toJson()};
+    _read.remove(_key(t));
+  }
+
+  Future<void> _write() async {
     try {
       await _file.writeAsString(jsonEncode(_saved));
     } catch (_) {}
+  }
+
+  static String _kind(MediaTitle t) => t.isSeries ? 'series' : 'movie';
+
+  /// What the catalogue has under [name].
+  Future<List<TitleInfo>> search(MediaTitle t, String name) async => [
+    for (final m in await _search(_kind(t), name))
+      if (m is Map<String, dynamic> && '${m['id'] ?? ''}'.isNotEmpty) TitleInfo(m),
+  ];
+
+  /// Uses [id] for this title from now on. Empty: no online details. Null: finds it by itself.
+  Future<void> choose(MediaTitle t, String? id) async {
+    // First the details: without internet everything stays as it was
+    final info = switch (id) {
+      '' => null,
+      null => await _find(t, byHand: false),
+      _ => await _byId(t, id),
+    };
+    await store?.setMatch(_key(t), id);
+    _keep(t, info);
+    if (!_closed) notifyListeners();
+    await _write();
+  }
+
+  Future<TitleInfo> _byId(MediaTitle t, String id) async {
+    final meta = (await _json('$_catalogue/meta/${_kind(t)}/$id.json'))['meta'];
+    if (meta is! Map<String, dynamic> || meta['id'] == null) throw const HttpException('no title');
+    final found = TitleInfo(TitleInfo.trim(meta));
+    // `Some Show 2` with the show itself chosen is its second season
+    final numbered = _numbered.firstMatch(t.name);
+    final part = t.isSeries && numbered != null && _bare(numbered[1]!) == _bare(found.name);
+    return part ? TitleInfo(found._json, season: int.parse(numbered[2]!)) : found;
+  }
+
+  static final _numbered = RegExp(r'^(.*\D) ?(\d)$');
+
+  Future<List<dynamic>> _search(String kind, String name) async {
+    final answer = await _json(
+      '$_catalogue/catalog/$kind/top/search=${Uri.encodeComponent(name)}.json',
+    );
+    return answer['metas'] as List? ?? const [];
   }
 
   @visibleForTesting
   static bool isPublic(MediaTitle t) =>
       t.isSeries ? t.videos.any((v) => readEpisode(v) != null) : t.year.isNotEmpty;
 
-  Future<TitleInfo?> _find(MediaTitle t) async {
-    final kind = t.isSeries ? 'series' : 'movie';
-    Future<Map<String, dynamic>?> search(String name) async {
-      final answer = await _json(
-        '$_catalogue/catalog/$kind/top/search=${Uri.encodeComponent(name)}.json',
-      );
-      return pick(answer['metas'] as List? ?? const [], name, t.year, series: t.isSeries);
+  Future<TitleInfo?> _find(MediaTitle t, {bool byHand = true}) async {
+    if (byHand) {
+      if (chosen(t) case final id? when id.isNotEmpty) return _byId(t, id);
     }
+    final kind = _kind(t);
+    Future<Map<String, dynamic>?> search(String name) async =>
+        pick(await _search(kind, name), name, t.year, series: t.isSeries);
 
     var hit = await search(t.name);
     int? season;
-    final numbered = RegExp(r'^(.*\D) ?(\d)$').firstMatch(t.name);
+    final numbered = _numbered.firstMatch(t.name);
     if (hit == null && t.isSeries && numbered != null) {
       hit = await search(numbered[1]!.trim());
       season = int.parse(numbered[2]!);

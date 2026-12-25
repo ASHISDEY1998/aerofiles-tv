@@ -351,6 +351,7 @@ class Pill extends StatefulWidget {
     required this.label,
     required this.onPressed,
     this.icon,
+    this.iconOnly = false,
     this.chosen = false,
     this.filled = true,
     this.autofocus = false,
@@ -361,6 +362,9 @@ class Pill extends StatefulWidget {
   final FocusNode? focusNode;
   final String label;
   final IconData? icon;
+
+  /// The label is only read aloud.
+  final bool iconOnly;
   final bool chosen;
   final bool filled;
   final bool autofocus;
@@ -410,13 +414,19 @@ class _PillState extends State<Pill> {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (widget.icon != null) ...[
-            Icon(widget.icon, size: 20, color: ink),
-            const SizedBox(width: 8),
+            Icon(
+              widget.icon,
+              size: 20,
+              color: ink,
+              semanticLabel: widget.iconOnly ? widget.label : null,
+            ),
+            if (!widget.iconOnly) const SizedBox(width: 8),
           ],
-          Text(
-            widget.label,
-            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: ink),
-          ),
+          if (!widget.iconOnly)
+            Text(
+              widget.label,
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: ink),
+            ),
         ],
       ),
     );
@@ -426,13 +436,16 @@ class _PillState extends State<Pill> {
 /// Left and right stay in the row. Up and down go to the next row, even when it is too short to reach below the current item.
 /// Flutter by itself jumps over such a row. The page scrolls when it hears of the focus.
 class RowByRow extends ReadingOrderTraversalPolicy {
-  RowByRow({this.follow = true, this.chosen});
+  RowByRow({this.follow = true, this.chosen, this.bar});
 
   /// Scrolls the list along with the focus. Not where the screen scrolls by itself.
   final bool follow;
 
   /// Its row is entered here: coming back to the tabs must not switch to another one.
   final FocusNode? Function()? chosen;
+
+  /// The top bar in its order. Tabs that do not fit are scrolled away, so places say nothing.
+  final List<FocusNode> Function()? bar;
 
   /// Held down, the steps run into each other at an even speed. A single one lands softly.
   static final _since = Stopwatch()..start();
@@ -455,6 +468,16 @@ class RowByRow extends ReadingOrderTraversalPolicy {
     final all = currentNode.nearestScope!.traversalDescendants;
     if (direction == TraversalDirection.left || direction == TraversalDirection.right) {
       final right = direction == TraversalDirection.right;
+      final edge = right
+          ? ScrollPositionAlignmentPolicy.keepVisibleAtEnd
+          : ScrollPositionAlignmentPolicy.keepVisibleAtStart;
+      final line = bar?.call() ?? const <FocusNode>[];
+      final at = line.indexOf(currentNode);
+      if (at >= 0) {
+        final to = at + (right ? 1 : -1);
+        if (to >= 0 && to < line.length) _to(line[to], edge);
+        return true;
+      }
       final beside = [
         for (final n in all)
           if ((n.rect.center.dy - here.center.dy).abs() < 1 &&
@@ -463,12 +486,7 @@ class RowByRow extends ReadingOrderTraversalPolicy {
       ];
       if (beside.isEmpty) return true; // The end of the row, not the next row
       double gap(FocusNode n) => (n.rect.center.dx - here.center.dx).abs();
-      _to(
-        beside.reduce((a, b) => gap(b) < gap(a) ? b : a),
-        right
-            ? ScrollPositionAlignmentPolicy.keepVisibleAtEnd
-            : ScrollPositionAlignmentPolicy.keepVisibleAtStart,
-      );
+      _to(beside.reduce((a, b) => gap(b) < gap(a) ? b : a), edge);
       return true;
     }
     final down = direction == TraversalDirection.down;
@@ -482,7 +500,14 @@ class RowByRow extends ReadingOrderTraversalPolicy {
     double aside(FocusNode n) => (n.rect.center.dx - here.center.dx).abs();
     final next = ahead.where((n) => far(n) < row + 1).toList();
     final tab = chosen?.call();
-    final node = next.contains(tab) ? tab! : next.reduce((a, b) => aside(b) < aside(a) ? b : a);
+    // From a tab to the first one below, however far right the tab is
+    final first = down && tab != null && currentNode == tab;
+    final seen = next.where((n) => n.rect.left >= 0).toList();
+    final node = next.contains(tab)
+        ? tab!
+        : first && seen.isNotEmpty
+        ? seen.reduce((a, b) => b.rect.left < a.rect.left ? b : a)
+        : next.reduce((a, b) => aside(b) < aside(a) ? b : a);
     if (follow) {
       _to(
         node,

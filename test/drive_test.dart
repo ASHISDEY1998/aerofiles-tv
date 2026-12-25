@@ -195,7 +195,7 @@ void main() {
       expect(find.text('Stick'), findsOneWidget);
       expect(tiles(tester), containsAll(['Film A', 'Lighthouse']));
       expect(find.widgetWithText(Pill, 'Folders'), findsOneWidget);
-      expect(find.widgetWithText(Pill, 'Settings'), findsNothing);
+      expect(find.byIcon(Icons.settings), findsNothing);
 
       await tester.binding.handlePopRoute(); // To the tab
       await settle(tester);
@@ -211,7 +211,7 @@ void main() {
       expect(find.text('Stick'), findsOneWidget);
       await tester.binding.handlePopRoute();
       await settle(tester);
-      expect(find.widgetWithText(Pill, 'Settings'), findsOneWidget);
+      expect(find.byIcon(Icons.settings), findsOneWidget);
     });
 
     testWidgets('closes when the pendrive is pulled out', (tester) async {
@@ -223,7 +223,7 @@ void main() {
       System.changes.value++;
       await settle(tester);
       expect(find.widgetWithText(Pill, 'Folders'), findsNothing);
-      expect(find.widgetWithText(Pill, 'Settings'), findsOneWidget);
+      expect(find.byIcon(Icons.settings), findsOneWidget);
     });
 
     testWidgets('without videos or photos it says where the files are', (tester) async {

@@ -8,6 +8,8 @@ remote, and small enough for TVs with 2 GB of memory. The app for phones is
 
 - Shows the films, series and photos of an SMB server or a pendrive with pictures, ratings and
   descriptions.
+- Finds new videos by itself, and films, series, episodes and albums by name.
+- Remembers several servers, and shows one at a time.
 - Plays them with mpv. The TV's video chip decodes and draws, so 4K stays smooth.
 - Copies, moves, renames and deletes files on the TV, on pendrives and on the server.
 - Shows the server's temperature, CPU, RAM and storage, in the control room and, if wanted, as small
@@ -24,6 +26,8 @@ Point the app at a folder on the server. It sorts what it finds:
 - a folder with episodes is a series: `Show/Season 1/Show S01E02.mkv`
 - a folder with pictures is an album
 
+If a film gets the wrong poster or none, open it and choose Fix details.
+
 ## Build
 
 Needs Flutter 3.44 or newer and JDK 17.
@@ -35,6 +39,11 @@ flutter build apk --release --split-per-abi --target-platform android-arm,androi
 ```
 
 [RELEASING.md](RELEASING.md) says how versions are numbered, signed and published.
+
+## Contributing
+
+Problems and ideas are welcome as [issues](https://github.com/ASHISDEY1998/aerofiles-tv/issues), and
+changes as pull requests: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Known limits
 

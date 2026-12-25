@@ -60,11 +60,17 @@ Future<bool> confirm(BuildContext context, String title, String text, String yes
     ], text: text) ??
     false;
 
-Future<String?> askText(BuildContext context, String label, String text, {bool secret = false}) =>
-    showDialog<String>(
-      context: context,
-      builder: (_) => _TextBox(label: label, text: text, secret: secret),
-    );
+/// With [words] the keyboard suggests words and may have a microphone; not for addresses and logins.
+Future<String?> askText(
+  BuildContext context,
+  String label,
+  String text, {
+  bool secret = false,
+  bool words = false,
+}) => showDialog<String>(
+  context: context,
+  builder: (_) => _TextBox(label: label, text: text, secret: secret, words: words),
+);
 
 /// Runs [job] behind a progress bar with a Cancel button. True when all of it was done.
 Future<bool> runTransfer(
@@ -159,11 +165,16 @@ class _ProgressState extends State<_Progress> {
 }
 
 class _TextBox extends StatefulWidget {
-  const _TextBox({required this.label, required this.text, required this.secret});
+  const _TextBox({
+    required this.label,
+    required this.text,
+    required this.secret,
+    required this.words,
+  });
 
   final String label;
   final String text;
-  final bool secret;
+  final bool secret, words;
 
   @override
   State<_TextBox> createState() => _TextBoxState();
@@ -189,7 +200,7 @@ class _TextBoxState extends State<_TextBox> {
         autofocus: true,
         obscureText: widget.secret,
         autocorrect: false,
-        enableSuggestions: false,
+        enableSuggestions: widget.words,
         textInputAction: TextInputAction.done,
         onSubmitted: (v) => Navigator.pop(context, v),
       ),

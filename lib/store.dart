@@ -66,40 +66,132 @@ class Store {
   String? get later => _prefs.getString('later');
   Future<void> setLater(String version) => _prefs.setString('later', version);
 
-  Future<ServerConfig?> server() async {
-    final host = _prefs.getString('host') ?? '';
-    if (host.isEmpty) return null;
+  /// The saved servers. Their passwords stay encrypted.
+  late final List<Map<String, String>> _servers = _readServers();
+
+  List<Map<String, String>> _readServers() {
+    try {
+      final saved = _prefs.getString('servers');
+      if (saved != null) {
+        return [for (final s in jsonDecode(saved) as List) Map<String, String>.from(s as Map)];
+      }
+    } catch (_) {}
+    // Up to 1.2 there was only one
+    if ((_prefs.getString('host') ?? '').isEmpty) return [];
+    return [
+      {for (final key in _serverKeys) key: _prefs.getString(key) ?? ''},
+    ];
+  }
+
+  static const _serverKeys = ['host', 'folder', 'user', 'password'];
+
+  /// Without their passwords.
+  List<ServerConfig> get servers => [
+    for (final s in _servers)
+      ServerConfig(host: s['host'] ?? '', folder: s['folder'] ?? '', user: s['user'] ?? ''),
+  ];
+
+  /// The one that is shown.
+  int get active =>
+      _servers.isEmpty ? 0 : (_prefs.getInt('server') ?? 0).clamp(0, _servers.length - 1);
+  Future<void> setActive(int at) => _prefs.setInt('server', at);
+
+  /// With its password. The shown one when [at] is left out.
+  Future<ServerConfig?> server([int? at]) async {
+    at ??= active;
+    if (at < 0 || at >= _servers.length) return null;
+    final c = servers[at];
     var password = '';
-    final secret = _prefs.getString('password') ?? '';
+    final secret = _servers[at]['password'] ?? '';
     if (secret.isNotEmpty) {
       try {
         password = await channel.invokeMethod<String>('reveal', secret) ?? '';
       } catch (_) {} // Asked for again on the server screen
     }
-    return ServerConfig(
-      host: host,
-      folder: _prefs.getString('folder') ?? '',
-      user: _prefs.getString('user') ?? '',
-      password: password,
-    );
+    return ServerConfig(host: c.host, folder: c.folder, user: c.user, password: password);
   }
 
-  Future<void> saveServer(ServerConfig c) async {
+  /// Saves a new server, or the one [at] again, and shows it from now on.
+  Future<void> saveServer(ServerConfig c, {int? at}) async {
     final secret = c.password.isEmpty
         ? ''
         : await channel.invokeMethod<String>('protect', c.password) ?? '';
-    await _prefs.setString('host', c.host);
-    await _prefs.setString('folder', c.folder);
-    await _prefs.setString('user', c.user);
-    await _prefs.setString('password', secret);
+    final entry = {'host': c.host, 'folder': c.folder, 'user': c.user, 'password': secret};
+    // The same one typed again
+    at ??= _servers.indexWhere(
+      (s) => s['host'] == c.host && s['folder'] == c.folder && s['user'] == c.user,
+    );
+    if (at >= 0 && at < _servers.length) {
+      _servers[at] = entry;
+    } else {
+      at = _servers.length;
+      _servers.add(entry);
+    }
+    await _keepServers(at);
   }
 
-  /// Forgets the server and its login. Watch progress stays for when it is added again.
-  Future<void> removeServer() async {
-    draft = null;
-    for (final key in ['password', 'user', 'folder', 'host']) {
+  /// Forgets a server and its login. Watch progress stays for when it is added again.
+  Future<void> removeServer(int at) async {
+    final shown = active;
+    _servers.removeAt(at);
+    await _keepServers(at < shown ? shown - 1 : (at == shown ? 0 : shown));
+  }
+
+  Future<void> _keepServers(int shown) async {
+    await _prefs.setString('servers', jsonEncode(_servers));
+    await setActive(shown);
+    for (final key in _serverKeys) {
       await _prefs.remove(key);
     }
+  }
+
+  /// Films and series matched by hand: the catalogue's id, or empty for no online details.
+  late final matches = _readMap<String>('matches');
+  Future<void> setMatch(String title, String? id) {
+    id == null ? matches.remove(title) : matches[title] = id;
+    return _prefs.setString('matches', jsonEncode(matches));
+  }
+
+  Map<String, T> _readMap<T>(String key) {
+    try {
+      return Map<String, T>.from(jsonDecode(_prefs.getString(key)!) as Map);
+    } catch (_) {
+      return {}; // Nothing saved yet
+    }
+  }
+
+  /// When videos were first seen on a server, in seconds, for those that came after its first scan.
+  late final _news = _readMap<int>('news');
+
+  /// Compares with the scans before. What is new gets the time of now.
+  Map<String, int> noteVideos(String server, Iterable<String> paths) {
+    final key = 'seen $server';
+    final before = _prefs.getStringList(key);
+    final seen = before?.toSet() ?? <String>{};
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final many = seen.length;
+    for (final path in paths) {
+      final mark = _mark(path);
+      if (seen.add(mark) && before != null) _news['$server|$path'] = now;
+    }
+    if (seen.length != many || before == null) {
+      _news.removeWhere((_, at) => now - at > 60 * 86400);
+      _prefs.setStringList(key, [...seen]).ignore();
+      _prefs.setString('news', jsonEncode(_news)).ignore();
+    }
+    return {
+      for (final e in _news.entries)
+        if (e.key.startsWith('$server|')) e.key.substring(server.length + 1): e.value,
+    };
+  }
+
+  /// A short stand-in for a path (FNV-1a): thousands of whole paths would fill the memory.
+  static String _mark(String path) {
+    var h = 0x811c9dc5;
+    for (final c in utf8.encode(path)) {
+      h = ((h ^ c) * 0x01000193) & 0xffffffff;
+    }
+    return h.toRadixString(36);
   }
 
   /// What was typed for a new server but not connected yet. Only until the app closes.

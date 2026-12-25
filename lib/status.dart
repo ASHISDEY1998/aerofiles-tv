@@ -177,6 +177,21 @@ class StatusReader extends ValueNotifier<ServerStatus?> {
     }
   }
 
+  final _kept = <String, (Object, int)>{};
+
+  /// One missed answer is normal while the server is busy: the last one counts a little longer.
+  @visibleForTesting
+  Object? keep(String what, Object? answer) {
+    if (answer is Map && answer.isNotEmpty || answer is List && answer.isNotEmpty) {
+      _kept[what] = (answer!, 0);
+      return answer;
+    }
+    final (last, missed) = _kept[what] ?? (null, 9);
+    if (last == null || missed >= 3) return null;
+    _kept[what] = (last, missed + 1);
+    return last;
+  }
+
   final _loads = <num>[];
 
   /// The middle one of the last three, so that a single wrong 0% or 100% does not show.
@@ -207,8 +222,9 @@ class StatusReader extends ValueNotifier<ServerStatus?> {
     _busy = true;
     try {
       // One by one: asked at the same moment, Glances can measure the CPU over no time at all
-      final cpu = _steady(await _get('cpu'));
-      final memory = await _get('mem'), sensors = await _get('sensors');
+      final cpu = keep('cpu', _steady(await _get('cpu')));
+      final memory = keep('mem', await _get('mem'));
+      final sensors = keep('sensors', await _get('sensors'));
       if (_gone) return;
       value = readStatus(cpu, memory, sensors, _disks);
       await _readDisks();

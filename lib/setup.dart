@@ -7,39 +7,85 @@ import 'motion.dart';
 import 'server.dart';
 import 'store.dart';
 
-/// Edit or delete the saved server.
-Future<void> serverMenu(BuildContext context, Store store, ServerConfig config) async {
-  final edit = await choose<bool>(
-    context,
-    'Server ${config.host}',
-    [(Icons.edit, 'Edit', true), (Icons.delete, 'Delete', false)],
-    text: 'Saved on this TV. The app connects by itself when it opens.',
-  );
-  if (edit == null || !context.mounted) return;
-  if (edit) {
-    await Navigator.push(context, page(SetupScreen(store: store, config: config)));
-    return;
+/// What tells servers apart in a list.
+String serverLabel(ServerConfig c) => c.folder.isEmpty ? c.host : '${c.host}  ·  ${c.folder}';
+
+enum _Do { use, edit, delete, add }
+
+/// Switch between the saved servers, edit or delete one, or add another.
+Future<void> serverMenu(BuildContext context, Store store) async {
+  final servers = store.servers;
+  Future<void> add() => Navigator.push(context, page<void>(SetupScreen(store: store)));
+  if (servers.isEmpty) return add();
+  var at = store.active;
+  if (servers.length > 1) {
+    final picked = await choose<int>(
+      context,
+      'Servers',
+      [
+        for (final (i, s) in servers.indexed)
+          (i == at ? Icons.radio_button_checked : Icons.radio_button_off, serverLabel(s), i),
+        (Icons.add, 'Add a server', -1),
+      ],
+      text: 'One is shown at a time. The app connects to it by itself when it opens.',
+      focus: at,
+    );
+    if (picked == null || !context.mounted) return;
+    if (picked < 0) return add();
+    at = picked;
   }
-  final yes = await confirm(
+  final config = servers[at];
+  final what = await choose<_Do>(
     context,
-    'Delete the server ${config.host}?',
-    'This TV forgets the address, username and password. '
-        'The files on the server and your watch progress stay.',
-    'Delete',
+    'Server ${serverLabel(config)}',
+    [
+      if (at != store.active) (Icons.login, 'Use this server', _Do.use),
+      (Icons.edit, 'Edit', _Do.edit),
+      (Icons.delete, 'Delete', _Do.delete),
+      if (servers.length == 1) (Icons.add, 'Add another server', _Do.add),
+    ],
+    text: servers.length > 1 ? '' : 'Saved on this TV. The app connects by itself when it opens.',
   );
-  if (!yes) return;
-  await store.removeServer();
+  if (what == null || !context.mounted) return;
+  switch (what) {
+    case _Do.add:
+      return add();
+    case _Do.use:
+      await store.setActive(at);
+    case _Do.edit:
+      final saved = await store.server(at);
+      if (!context.mounted) return;
+      await Navigator.push(context, page<void>(SetupScreen(store: store, config: saved, at: at)));
+      return;
+    case _Do.delete:
+      final yes = await confirm(
+        context,
+        'Delete the server ${serverLabel(config)}?',
+        'This TV forgets the address, username and password. '
+            'The files on the server and your watch progress stay.',
+        'Delete',
+      );
+      if (!yes) return;
+      await store.removeServer(at);
+  }
+  final now = await store.server();
   if (!context.mounted) return;
-  Navigator.of(context).pushAndRemoveUntil(page(HomeScreen(store: store)), (_) => false);
+  Navigator.of(context).pushAndRemoveUntil(
+    page(HomeScreen(store: store, server: now == null ? null : Server(now))),
+    (_) => false,
+  );
 }
 
 /// Address and login of the server. Each line opens its own box, so the arrows never get caught
 /// inside a text field.
 class SetupScreen extends StatefulWidget {
-  const SetupScreen({super.key, required this.store, this.config});
+  const SetupScreen({super.key, required this.store, this.config, this.at});
 
   final Store store;
   final ServerConfig? config;
+
+  /// Which saved server this is. A new one without it.
+  final int? at;
 
   @override
   State<SetupScreen> createState() => _SetupScreenState();
@@ -79,7 +125,7 @@ class _SetupScreenState extends State<SetupScreen> {
     final server = Server(_typed);
     try {
       await server.list(server.root);
-      await widget.store.saveServer(server.config);
+      await widget.store.saveServer(server.config, at: widget.at);
       widget.store.draft = null;
       if (!mounted) return server.close().ignore();
       Navigator.of(

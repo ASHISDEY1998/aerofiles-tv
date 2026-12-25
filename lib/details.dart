@@ -4,6 +4,7 @@ import 'info.dart';
 import 'library.dart';
 import 'look.dart';
 import 'controls.dart';
+import 'dialogs.dart';
 import 'files.dart';
 import 'motion.dart';
 import 'player.dart';
@@ -17,13 +18,13 @@ class DetailsScreen extends StatefulWidget {
     required this.store,
     required this.files,
     required this.title,
-    this.info,
+    this.catalog,
   });
 
   final Store store;
   final Files files;
   final MediaTitle title;
-  final TitleInfo? info;
+  final Catalog? catalog;
 
   @override
   State<DetailsScreen> createState() => _DetailsScreenState();
@@ -36,6 +37,73 @@ class _DetailsScreenState extends State<DetailsScreen> {
   Entry? _shown; // The episode under the focus
 
   MediaTitle get _title => widget.title;
+  TitleInfo? get _info => widget.catalog?.of(_title);
+
+  @override
+  void initState() {
+    super.initState();
+    widget.catalog?.addListener(_changed);
+  }
+
+  void _changed() {
+    if (mounted) setState(() {});
+  }
+
+  /// A wrong or missing match in the catalogue is put right by hand.
+  Future<void> _fix() async {
+    final catalog = widget.catalog!, chosen = catalog.chosen(_title);
+    final what = await choose<int>(
+      context,
+      'Details of ${_title.name}',
+      [
+        (Icons.search, 'Find the right title', 0),
+        if (chosen != '') (Icons.visibility_off, 'No online details', 1),
+        if (chosen != null) (Icons.auto_awesome, 'Find it automatically', 2),
+      ],
+      text: _info == null ? 'None are shown now.' : 'Now: ${_named(_info!)}',
+    );
+    if (what == null || !mounted) return;
+    String? id;
+    if (what == 1) id = '';
+    if (what == 0) {
+      id = await _find(catalog);
+      if (id == null) return;
+    }
+    await _try(() => catalog.choose(_title, id));
+  }
+
+  static String _named(TitleInfo i) => i.year.isEmpty ? i.name : '${i.name} (${i.year})';
+
+  /// The id of the title picked from a search, or null.
+  Future<String?> _find(Catalog catalog) async {
+    final name = await askText(context, 'Name of the film or series', _title.name, words: true);
+    if (name == null || name.trim().isEmpty || !mounted) return null;
+    final found = await _try(() => catalog.search(_title, name.trim()));
+    if (found == null || !mounted) return null;
+    if (found.isEmpty) {
+      await tell(context, 'Nothing found', 'The catalogue has no title called ${name.trim()}.');
+      return null;
+    }
+    return choose<String>(context, 'Which one is it?', [
+      for (final i in found.take(12))
+        (_title.isSeries ? Icons.video_library : Icons.movie, _named(i), i.id),
+    ]);
+  }
+
+  Future<T?> _try<T>(Future<T> Function() job) async {
+    try {
+      return await job();
+    } catch (_) {
+      if (mounted) {
+        await tell(
+          context,
+          'The catalogue cannot be reached',
+          'Nothing was changed. Try again later.',
+        );
+      }
+      return null;
+    }
+  }
 
   int _seasonOf(Entry v) =>
       _title.isSeries ? _title.seasons.indexWhere((s) => s.episodes.contains(v)) : 0;
@@ -48,6 +116,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
 
   @override
   void dispose() {
+    widget.catalog?.removeListener(_changed);
     _scroll.dispose();
     super.dispose();
   }
@@ -73,7 +142,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
           files: widget.files,
           videos: _title.videos,
           first: video,
-          about: (v) => About.of(_title, widget.info, v),
+          about: (v) => About.of(_title, _info, v),
         ),
       ),
     );
@@ -96,7 +165,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
 
   EpisodeInfo? _about(Entry v) {
     final s = _title.seasons[_seasonOf(v)];
-    return widget.info?.episode(v, s.name, s.episodes.indexOf(v));
+    return _info?.episode(v, s.name, s.episodes.indexOf(v));
   }
 
   String _label(Entry v) {
@@ -109,7 +178,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final t = _title, info = widget.info;
+    final t = _title, info = _info;
     final started = widget.store.progress[_next.path];
     final shown = _shown;
     final about = shown == null ? null : _about(shown);
@@ -158,6 +227,13 @@ class _DetailsScreenState extends State<DetailsScreen> {
                           label: 'From the start',
                           onFocused: () => setState(() => _shown = null),
                           onPressed: () => _play(_next, fromStart: true),
+                        ),
+                      if (widget.catalog != null)
+                        Pill(
+                          icon: Icons.edit_note,
+                          label: 'Fix details',
+                          onFocused: () => setState(() => _shown = null),
+                          onPressed: _fix,
                         ),
                     ],
                   ),

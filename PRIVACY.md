@@ -9,9 +9,10 @@ from the app.
 
 ## What stays on the TV
 
-- The address, folder, username and password of your server. The password is encrypted with a key in
-  the Android Keystore.
+- The address, folder, username and password of each server you add. The passwords are encrypted with
+  a key in the Android Keystore.
 - Which videos you started or finished, and where you stopped.
+- Which videos were seen on a server before, to tell what is new, and titles you matched by hand.
 - Posters, title details and small pictures made from videos on pendrives, until you clean the cache.
 
 Android backups are turned off for the app, so none of this is copied to a cloud backup.
@@ -23,7 +24,8 @@ Android backups are turned off for the app, so none of this is copied to a cloud
 - Cinemeta (v3-cinemeta.strem.io) and Metahub (metahub.space), for pictures, ratings and
   descriptions. They receive the names of your films and series as the app reads them from file and
   folder names. From a pendrive they only receive names with a year or with numbered episodes, so that
-  names of private videos stay on the TV. They do not receive the files, your photos or your login.
+  names of private videos stay on the TV. When you use Fix details, they receive the name you search
+  for. What you type on the Search tab stays on the TV. They do not receive the files, your photos or your login.
 - GitHub (api.github.com and github.com), to look for new versions when the app opens and to download
   them.
 

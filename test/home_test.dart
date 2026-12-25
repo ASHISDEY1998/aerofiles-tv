@@ -135,7 +135,7 @@ void main() {
     expect(tester.getRect(find.text('Server status')).top, greaterThan(64));
     await press(tester, LogicalKeyboardKey.arrowUp);
 
-    await press(tester, LogicalKeyboardKey.arrowRight);
+    await press(tester, LogicalKeyboardKey.arrowRight, 3); // Past Search and Refresh
     expect(find.byType(StatusPanel), findsNothing); // And it stops asking
     expect(find.text('CPU use'), findsNothing);
     await press(tester, LogicalKeyboardKey.arrowDown, 2);
@@ -206,7 +206,6 @@ void main() {
   testWidgets('the saved server can be edited and deleted', (tester) async {
     SharedPreferences.setMockInitialValues({'host': 'nas', 'user': 'me', 'beta': true});
     final store = await Store.open();
-    final config = (await store.server())!;
     Future<void> menu() async {
       await tester.pumpWidget(const SizedBox());
       await tester.pumpWidget(
@@ -214,7 +213,7 @@ void main() {
           home: Builder(
             builder: (context) => TextButton(
               autofocus: true,
-              onPressed: () => serverMenu(context, store, config),
+              onPressed: () => serverMenu(context, store),
               child: const Text('open'),
             ),
           ),

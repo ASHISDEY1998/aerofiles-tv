@@ -169,8 +169,8 @@ class _ControlRoomState extends State<ControlRoom> with WidgetsBindingObserver {
             _Card(
               icon: Icons.settings,
               name: 'Server settings',
-              detail: 'Edit or delete',
-              onPressed: () => serverMenu(context, widget.store, server.config),
+              detail: 'Switch, add, edit or delete',
+              onPressed: () => serverMenu(context, widget.store),
             ),
         ],
       ),

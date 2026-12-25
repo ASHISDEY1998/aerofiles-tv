@@ -2,6 +2,18 @@
 
 Newest first. Versions follow [Semantic Versioning](https://semver.org).
 
+## 1.3.0
+
+- New videos on the server show up by themselves, in the new row Recently added.
+- Search for films, series, episodes and albums, on its own tab.
+- Fix details on the page of a film or series: choose the right title when the poster is wrong or
+  missing, or show no online details.
+- Continue watching also shows unfinished videos of a pendrive while it is plugged in.
+- Several servers: add, switch, edit and delete them under Settings, Server. The saved one stays.
+- The top bar has the sections on the left, and Search, Refresh and Settings as icons on the right.
+  Refresh can be reached with the remote now.
+- A gauge no longer goes empty when the server misses one answer.
+
 ## 1.2.0
 
 - A pendrive opens as a gallery with its movies, series and photos. Its files are on the last tab.

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/services.dart';
@@ -16,6 +17,8 @@ import 'motion.dart';
 import 'photos.dart';
 import 'controls.dart';
 import 'player.dart';
+import 'search.dart';
+import 'dialogs.dart';
 import 'server.dart';
 import 'settings.dart';
 import 'setup.dart';
@@ -33,6 +36,7 @@ class _Item {
     this.album,
     this.photo,
     this.video,
+    this.files,
     this.more = false,
   });
 
@@ -44,9 +48,16 @@ class _Item {
   /// One picture or video of [album].
   final Entry? photo;
 
-  /// Under `Continue watching`: the video that goes on.
+  /// One video of [title]: the one that goes on, a new or a found one.
   final Entry? video;
+
+  /// Where it is, when not with the rest of the library.
+  final Files? files;
   final bool more;
+
+  /// The same after the library was read again.
+  Key get key =>
+      ValueKey((video ?? photo ?? title?.videos.first ?? album?.items.first)?.path ?? name);
 }
 
 class _Row {
@@ -68,12 +79,19 @@ enum _Tab {
   photos('Photos'),
   folders('Folders'),
   control('Control room'),
-  settings('Settings');
+  // Tools, as icons on the right
+  search('Search', Icons.search),
+  settings('Settings', Icons.settings);
 
-  const _Tab(this.label);
+  const _Tab(this.label, [this.icon]);
   final String label;
+  final IconData? icon;
 
-  bool get isLibrary => index < folders.index;
+  bool get isLibrary => index < folders.index || this == search;
+
+  /// Whether a pendrive's page has it, and the app without a server.
+  bool get onDrive => index <= folders.index || this == search;
+  bool get always => this == control || this == settings;
 }
 
 /// Tabs that switch as the focus moves over them. The library shows the chosen title in large, and
@@ -87,24 +105,35 @@ class HomeScreen extends StatefulWidget {
   final Server? server;
   final LocalFiles? drive;
 
+  /// How long the library is not read again by itself.
+  @visibleForTesting
+  static Duration rest = const Duration(minutes: 5);
+
   Files? get files => drive ?? server;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
-  static const _continue = 'Continue watching';
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+  static const _continue = 'Continue watching', _recent = 'Recently added';
 
-  final _catalog = Catalog();
+  late final _catalog = Catalog(store: widget.store);
   final _tabs = {for (final t in _Tab.values) t: FocusNode()};
+  final _again = FocusNode(); // Refresh
   late _Tab _tab = widget.files == null ? _Tab.control : _Tab.home;
-  late final _policy = RowByRow(chosen: () => _tabs[_tab]);
-  late final _rowPolicy = RowByRow(follow: false, chosen: () => _tabs[_tab]);
+  late final _policy = RowByRow(chosen: () => _tabs[_tab], bar: _bar);
+  late final _rowPolicy = RowByRow(follow: false, chosen: () => _tabs[_tab], bar: _bar);
   ScrollController _scroll = ScrollController();
   final _shown = ValueNotifier<_Item?>(null);
-  Timer? _settle, _updates;
+  Timer? _settle, _updates, _rounds;
   Library? _library;
+  int _turn = 0; // Only the last scan counts
+  final _age = Stopwatch(); // Since the library was read
+  List<(MediaTitle, Entry)> _new = const [];
+  List<(Files, MediaTitle, String path)> _onDrives = const []; // Unfinished ones on pendrives
+  String _query = '';
+  Found _hits = Found();
   String _problem = '';
   int _way = 1; // The tabs come in from the side they are on
   String _row = ''; // The row with the focus
@@ -113,20 +142,30 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (widget.files != null) _load();
     if (widget.drive != null) return System.changes.addListener(_checkDrive);
     homeServer = widget.server;
+    if (widget.server != null) {
+      _rounds = Timer.periodic(const Duration(minutes: 15), (_) => _look());
+      System.changes.addListener(_readDrives);
+      _readDrives();
+    }
     _updates = Timer(const Duration(seconds: 3), () => checkQuietly(context, widget.store));
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     System.changes.removeListener(_checkDrive);
+    System.changes.removeListener(_readDrives);
+    _rounds?.cancel();
     _settle?.cancel();
     _updates?.cancel();
     _catalog.dispose();
     _scroll.dispose();
     _shown.dispose();
+    _again.dispose();
     for (final node in _tabs.values) {
       node.dispose();
     }
@@ -144,7 +183,13 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!volumes.any((v) => v.path == widget.drive!.root)) Navigator.pop(context);
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _look();
+  }
+
   Future<void> _load() async {
+    final turn = ++_turn;
     setState(() {
       _library = null;
       _problem = '';
@@ -157,11 +202,11 @@ class _HomeScreenState extends State<HomeScreen> {
         _files.root,
         drive: widget.drive?.name ?? '',
         progress: (n) {
-          if (mounted) setState(() => _found = n);
+          if (mounted && turn == _turn) setState(() => _found = n);
         },
       );
-      if (!mounted) return;
-      setState(() => _library = library);
+      if (!mounted || turn != _turn) return;
+      setState(() => _take(library));
       _preview();
       // Straight to the first film, unless the user has already gone elsewhere
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -169,8 +214,101 @@ class _HomeScreenState extends State<HomeScreen> {
       });
       await _catalog.fill(library, onlySure: widget.drive != null);
     } catch (e) {
-      if (mounted) setState(() => _problem = explain(e));
+      if (mounted && turn == _turn) setState(() => _problem = explain(e));
     }
+  }
+
+  void _take(Library library) {
+    _library = library;
+    _age
+      ..reset()
+      ..start();
+    _new = widget.server == null ? const [] : _newIn(library);
+    _hits = search(library, _query, _catalog.of);
+  }
+
+  /// Titles with a video from the last month, newest first.
+  List<(MediaTitle, Entry)> _newIn(Library library) {
+    final config = widget.server!.config;
+    final titles = [...library.movies, ...library.series];
+    // A folder that could not be read this time must not look new the next time
+    final seen = library.closed > 0
+        ? const <String, int>{}
+        : widget.store.noteVideos('${config.host}|${config.folder}', [
+            for (final t in titles)
+              for (final v in t.videos) v.path,
+          ]);
+    int at(Entry v) => seen[v.path] ?? v.added;
+    final since = DateTime.now().millisecondsSinceEpoch ~/ 1000 - 30 * 86400;
+    final found = [
+      for (final t in titles) (t, t.videos.reduce((a, b) => at(b) > at(a) ? b : a)),
+    ].where((f) => at(f.$2) > since).toList()..sort((a, b) => at(b.$2).compareTo(at(a.$2)));
+    return found.take(15).toList();
+  }
+
+  /// Reads the library again without a word, and shows it only when something is different.
+  Future<void> _look() async {
+    final before = _library;
+    if (widget.server == null || before == null || _age.elapsed < HomeScreen.rest) return;
+    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused) return;
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return; // Not beside a video
+    _age.reset();
+    final turn = ++_turn;
+    try {
+      final library = await scan(_files, _files.root);
+      if (!mounted || turn != _turn || library.closed > before.closed) return;
+      if (listEquals(library.paths, before.paths)) return;
+      setState(() => _take(library));
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+        // What had the focus may be gone
+        if (FocusManager.instance.primaryFocus is FocusScopeNode) _tabs[_tab]!.requestFocus();
+        _scrollTo(_row);
+        _checkShown();
+      });
+      await _catalog.fill(library);
+    } catch (_) {} // The server is off for now: what was read before stays
+  }
+
+  /// Finds what was not finished on the pendrives that are plugged in.
+  Future<void> _readDrives() async {
+    final found = <(Files, MediaTitle, String)>[];
+    try {
+      final paths = widget.store.recent().where((p) => p.startsWith('/')).take(10).toList();
+      if (paths.isNotEmpty && await System.storageAllowed()) {
+        for (final v in await System.volumes()) {
+          if (!v.removable) continue;
+          final files = LocalFiles(v.name, v.path);
+          for (final p in paths.where((p) => p.startsWith('${v.path}/'))) {
+            try {
+              if (await titleAround(files, p) case final t?) found.add((files, t, p));
+            } catch (_) {} // Deleted since
+          }
+        }
+      }
+    } catch (_) {}
+    if (!mounted || found.isEmpty && _onDrives.isEmpty) return;
+    setState(() => _onDrives = found);
+    _checkShown();
+    final library = Library();
+    for (final (_, t, _) in found) {
+      (t.isSeries ? library.series : library.movies).add(t);
+    }
+    await _catalog.fill(library, onlySure: true);
+  }
+
+  Future<void> _ask() async {
+    final text = await askText(context, 'Search', _query, words: true);
+    if (text == null || !mounted) return;
+    setState(() {
+      _query = text.trim();
+      _hits = search(_library ?? Library(), _query, _catalog.of);
+      _scroll.hasClients ? _scroll.jumpTo(0) : null;
+    });
+    _preview();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _tab == _Tab.search) _enter();
+    });
   }
 
   Files get _files => widget.files!;
@@ -186,6 +324,15 @@ class _HomeScreenState extends State<HomeScreen> {
       _scroll = ScrollController();
     });
     _preview();
+    // Something may have been watched on a pendrive, from the control room
+    if (tab == _Tab.home && widget.server != null) _readDrives();
+  }
+
+  /// What is shown in large may just have left its row.
+  void _checkShown() {
+    final library = _library, key = _shown.value?.key;
+    if (library == null || key == null) return;
+    if (!_rows(library).any((r) => r.items.any((i) => i.key == key))) _preview();
   }
 
   /// Shows the first title of the tab before one is chosen.
@@ -221,26 +368,34 @@ class _HomeScreenState extends State<HomeScreen> {
     await Navigator.push(context, video ? curtain<void>(screen) : page<void>(screen));
     if (!mounted) return;
     if (widget.drive != null) _checkDrive();
+    if (widget.server != null) {
+      _readDrives();
+      _look();
+    }
     setState(() {}); // Shows the new progress, perhaps in a new first row
-    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollTo(_row));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _scrollTo(_row);
+      _checkShown();
+    });
   }
 
-  void _play(MediaTitle title, Entry from) => _go(
+  void _play(MediaTitle title, Entry from, [Files? files]) => _go(
     video: true,
     PlayerScreen(
       store: widget.store,
-      files: _files,
+      files: files ?? _files,
       videos: title.videos,
       first: from,
       about: (v) => About.of(title, _catalog.of(title), v),
     ),
   );
 
-  void _open(MediaTitle title) => _go(
-    DetailsScreen(store: widget.store, files: _files, title: title, info: _catalog.of(title)),
-  );
+  void _open(MediaTitle title) =>
+      _go(DetailsScreen(store: widget.store, files: _files, title: title, catalog: _catalog));
 
-  ImageProvider? _own(Entry? picture) => picture == null ? null : _files.look(picture);
+  ImageProvider? _own(Entry? picture, [Files? files]) =>
+      picture == null ? null : (files ?? _files).look(picture);
 
   static Entry? _cover(Album a) =>
       a.items.where((i) => isImage(i.name)).firstOrNull ?? a.items.firstOrNull;
@@ -270,6 +425,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final info = t == null ? null : _catalog.of(t);
     final e = item.video == null || !t!.isSeries ? null : readEpisode(item.video!);
     return Tile(
+      key: item.key,
       title: item.name,
       detail: e != null
           ? '${t!.name}  ·  ${e.season == null ? '' : 'S${e.season} '}E${e.number}'
@@ -280,7 +436,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ? SavedPicture(info.card)
           : photo != null
           ? _own(photo)
-          : _own(t == null ? _cover(a!) : t.art ?? t.videos.first),
+          : _own(t == null ? _cover(a!) : t.art ?? t.videos.first, item.files),
       logo: info == null ? null : SavedPicture(info.logo),
       progress: item.video != null
           ? widget.store.progress[item.video!.path]?.fraction
@@ -318,19 +474,34 @@ class _HomeScreenState extends State<HomeScreen> {
           _some([for (final e in a.items) _photoItem(a, e)], () => _openAlbum(a)),
         ),
     ],
+    _Tab.search => [
+      ..._grid('Movies and series', _hits.titles.map(_titleItem).toList()),
+      ..._grid('Episodes', [
+        for (final (t, v) in _hits.episodes) _Item(t.name, () => _play(t, v), title: t, video: v),
+      ]),
+      ..._grid('Photos', _hits.albums.map(_albumItem).toList()),
+    ],
     _Tab.folders || _Tab.control || _Tab.settings => const [],
   };
 
   List<_Row> _homeRows(Library library) {
     final going = [
       for (final path in widget.store.recent())
-        if (library.titleOf(path) case final t?) (t, t.videos.firstWhere((v) => v.path == path)),
+        if (library.titleOf(path) case final t?)
+          (null, t, t.videos.firstWhere((v) => v.path == path))
+        else
+          for (final (files, t, p) in _onDrives)
+            if (p == path) (files, t, t.videos.firstWhere((v) => v.path == path)),
     ].take(10);
     _Row row(_Tab tab, List<_Item> items) =>
         _Row(tab.label, tab.label, _some(items, () => _tabs[tab]!.requestFocus()));
     return [
       _Row(_continue, _continue, [
-        for (final (t, v) in going) _Item(t.name, () => _play(t, v), title: t, video: v),
+        for (final (files, t, v) in going)
+          _Item(t.name, () => _play(t, v, files), title: t, video: v, files: files),
+      ]),
+      _Row(_recent, _recent, [
+        for (final (t, v) in _new) _Item(t.name, () => _open(t), title: t, video: v),
       ]),
       row(_Tab.movies, library.movies.map(_titleItem).toList()),
       row(_Tab.series, library.series.map(_titleItem).toList()),
@@ -380,7 +551,7 @@ class _HomeScreenState extends State<HomeScreen> {
       name: t.name,
       info: info,
       facts: factsOf(t, info),
-      picture: info == null ? _own(t.art ?? t.videos.first) : null,
+      picture: info == null ? _own(t.art ?? t.videos.first, item.files) : null,
     );
   }
 
@@ -457,31 +628,63 @@ class _HomeScreenState extends State<HomeScreen> {
           child: Row(
             children: [
               for (final t in _Tab.values)
-                if (widget.drive != null
-                    ? t.index <= _Tab.folders.index
-                    : widget.server != null || t.index >= _Tab.control.index)
-                  Pill(
-                    label: t.label,
-                    filled: false,
-                    chosen: t == _tab,
-                    autofocus: t == _tab,
-                    focusNode: _tabs[t],
-                    onFocused: () => _select(t),
-                    onPressed: _enter,
-                  ),
+                if (t.icon == null && _has(t)) _pill(t),
             ],
           ),
         ),
       ),
-      if (_tab.isLibrary) Pill(label: 'Refresh', filled: false, onPressed: _load),
+      if (_has(_Tab.search)) _pill(_Tab.search),
+      // Always there: the remote passes it on the way to the settings
+      if (widget.files != null)
+        Pill(
+          label: 'Refresh',
+          icon: Icons.refresh,
+          iconOnly: true,
+          filled: false,
+          focusNode: _again,
+          onPressed: _refresh,
+        ),
+      if (_has(_Tab.settings)) _pill(_Tab.settings),
     ],
   );
+
+  bool _has(_Tab t) => widget.drive != null ? t.onDrive : widget.server != null || t.always;
+
+  /// From left to right.
+  List<FocusNode> _bar() => [
+    for (final t in _Tab.values)
+      if (_has(t)) ...[_tabs[t]!, if (t == _Tab.search) _again],
+  ];
+
+  Widget _pill(_Tab t) => Pill(
+    label: t.label,
+    icon: t.icon,
+    iconOnly: t.icon != null,
+    filled: false,
+    chosen: t == _tab,
+    autofocus: t == _tab,
+    focusNode: _tabs[t],
+    onFocused: () => _select(t),
+    onPressed: t == _Tab.search ? _ask : _enter,
+  );
+
+  void _refresh() {
+    _tabs[_Tab.home]!.requestFocus(); // Shows that it is reading, from any tab
+    _load();
+  }
 
   Widget _libraryPage() {
     final library = _library;
     if (library == null || _problem.isNotEmpty) return _waiting();
     final rows = _rows(library);
-    final note = rows.isEmpty
+    final note = _tab == _Tab.search
+        ? rows.isNotEmpty
+              ? ''
+              : _query.isEmpty
+              ? 'Press OK to search for a film, series, episode or album. '
+                    'If the keyboard has a microphone, you can say the name.'
+              : 'Nothing is called “$_query”. Press OK to search again.'
+        : rows.isEmpty
         ? widget.drive != null && _tab == _Tab.home
               ? 'There are no videos or photos on this pendrive. Its other files are in Folders.'
               : 'There is nothing here yet.'
@@ -517,6 +720,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 // The remote only reaches rows that exist. Photos are large, so fewer of them.
                 scrollCacheExtent: ScrollCacheExtent.pixels(_tab == _Tab.photos ? 400 : 1000),
                 itemCount: rows.length,
+                // Rows can come in above: the focus stays where it is
+                findChildIndexCallback: (key) => _at(rows.map((r) => ValueKey(r.key)), key),
                 itemBuilder: (_, i) => _rowOf(rows[i]),
               ),
             ),
@@ -524,6 +729,11 @@ class _HomeScreenState extends State<HomeScreen> {
         ],
       ),
     );
+  }
+
+  static int? _at(Iterable<Key> keys, Key key) {
+    final at = keys.toList().indexOf(key);
+    return at < 0 ? null : at;
   }
 
   Widget _rowOf(_Row row) => SizedBox(
@@ -551,6 +761,7 @@ class _HomeScreenState extends State<HomeScreen> {
             padding: const EdgeInsets.symmetric(horizontal: 44),
             itemExtent: Tile.width,
             itemCount: row.items.length,
+            findChildIndexCallback: (key) => _at(row.items.map((i) => i.key), key),
             itemBuilder: (_, i) => _tile(row.items[i], () => _focused(row.key, row.items[i])),
           ),
         ),
@@ -576,7 +787,7 @@ class _HomeScreenState extends State<HomeScreen> {
               icon: Icons.settings,
               title: 'Server settings',
               detail: widget.server!.config.host,
-              onPressed: () => _go(SetupScreen(store: widget.store, config: widget.server!.config)),
+              onPressed: () => serverMenu(context, widget.store),
             ),
         ],
       ],

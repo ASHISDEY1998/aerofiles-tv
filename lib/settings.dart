@@ -129,11 +129,11 @@ class _SettingsTabState extends State<SettingsTab> {
       TvRow(
         icon: Icons.dns,
         title: 'Server',
-        detail: widget.server?.config.host ?? 'Not connected',
-        onPressed: () => switch (widget.server) {
-          null => _go(SetupScreen(store: widget.store)),
-          final s => serverMenu(context, widget.store, s.config),
+        detail: switch (widget.store.servers.length) {
+          > 1 && final n => '${widget.server?.config.host ?? ''}  ·  $n saved',
+          _ => widget.server?.config.host ?? 'Not connected',
         },
+        onPressed: () => serverMenu(context, widget.store),
       ),
       if (widget.server != null) ...[
         TvRow(
