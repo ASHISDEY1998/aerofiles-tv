@@ -12,7 +12,7 @@ from the app.
 - The address, folder, username and password of your server. The password is encrypted with a key in
   the Android Keystore.
 - Which videos you started or finished, and where you stopped.
-- Posters and title details, until you clean the cache.
+- Posters, title details and small pictures made from videos on pendrives, until you clean the cache.
 
 Android backups are turned off for the app, so none of this is copied to a cloud backup.
 
@@ -22,7 +22,8 @@ Android backups are turned off for the app, so none of this is copied to a cloud
   the Glances page on that server, if there is one.
 - Cinemeta (v3-cinemeta.strem.io) and Metahub (metahub.space), for pictures, ratings and
   descriptions. They receive the names of your films and series as the app reads them from file and
-  folder names. They do not receive the files, your photos or your login.
+  folder names. From a pendrive they only receive names with a year or with numbered episodes, so that
+  names of private videos stay on the TV. They do not receive the files, your photos or your login.
 - GitHub (api.github.com and github.com), to look for new versions when the app opens and to download
   them.
 

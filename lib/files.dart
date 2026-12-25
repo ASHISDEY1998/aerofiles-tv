@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/widgets.dart';
 
 import 'server.dart';
+import 'stills.dart';
 import 'system.dart';
 
 /// A place with files: the TV, a pendrive or the server. All of them work the same way.
@@ -25,6 +26,9 @@ abstract class Files {
   /// Where the player finds a file.
   String address(String path);
   ImageProvider picture(String path);
+
+  /// What a tile shows for a photo or video. Null when that would take too long.
+  ImageProvider? look(Entry e) => isImage(e.name) ? picture(e.path) : null;
 
   /// Files move inside one volume without being copied.
   String volume(String path);
@@ -89,6 +93,8 @@ class LocalFiles extends Files {
   String address(String path) => Uri.file(path).toString();
   @override
   ImageProvider picture(String path) => FileImage(File(path));
+  @override
+  ImageProvider? look(Entry e) => super.look(e) ?? (isVideo(e.name) ? VideoStill(e.path) : null);
   @override
   String volume(String path) => root;
   @override

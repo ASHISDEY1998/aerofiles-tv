@@ -9,6 +9,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -23,6 +25,7 @@ import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 
 /** Pendrives and APK files. */
@@ -30,6 +33,7 @@ class DeviceTools(private val activity: Activity, messenger: BinaryMessenger) {
     private val channel = MethodChannel(messenger, "com.aerofiles.tv/system")
     private val main = Handler(Looper.getMainLooper())
     private val work = Executors.newSingleThreadExecutor()
+    private val stills = Executors.newSingleThreadExecutor() // Slow, so not before the others
     private var asked: MethodChannel.Result? = null
     private var installing: MethodChannel.Result? = null
     @Volatile private var session = -1
@@ -72,11 +76,13 @@ class DeviceTools(private val activity: Activity, messenger: BinaryMessenger) {
         activity.unregisterReceiver(installed)
         channel.setMethodCallHandler(null)
         work.shutdown()
+        stills.shutdownNow()
     }
 
     private fun handle(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "volumes" -> later(result) { volumes() }
+            "still" -> later(result, stills) { still(call.argument<String>("video")!!, call.argument<String>("to")!!) }
             "version" -> later(result) { version() }
             "freeSpace" -> later(result) { StatFs(call.arguments as String).availableBytes }
             "storageAllowed" -> result.success(allowed())
@@ -98,8 +104,8 @@ class DeviceTools(private val activity: Activity, messenger: BinaryMessenger) {
     }
 
     /** Reading disks and packages takes time, so not on the thread that draws. */
-    private fun later(result: MethodChannel.Result, job: () -> Any?) {
-        work.execute {
+    private fun later(result: MethodChannel.Result, on: Executor = work, job: () -> Any?) {
+        on.execute {
             try {
                 val answer = job()
                 main.post { result.success(answer) }
@@ -107,6 +113,29 @@ class DeviceTools(private val activity: Activity, messenger: BinaryMessenger) {
                 main.post { result.error("failed", e.message, null) }
             }
         }
+    }
+
+    /** A picture from a tenth into the video, where the titles are over. An empty file if it has none. */
+    private fun still(video: String, to: String): Any? {
+        val reader = MediaMetadataRetriever()
+        var picture: Bitmap? = null
+        try {
+            reader.setDataSource(video)
+            val length = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0
+            val at = length * 100 // In microseconds
+            val sync = MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+            picture = if (Build.VERSION.SDK_INT >= 27) reader.getScaledFrameAtTime(at, sync, 960, 540)
+            else reader.getFrameAtTime(at, sync)
+        } catch (e: RuntimeException) {
+            if (!File(video).canRead()) throw e // Pulled out: may work the next time
+        } finally {
+            reader.release()
+        }
+        val part = File("$to.part")
+        part.outputStream().use { picture?.compress(Bitmap.CompressFormat.JPEG, 82, it) }
+        picture?.recycle()
+        part.renameTo(File(to))
+        return null
     }
 
     private fun show(action: String, name: String) =

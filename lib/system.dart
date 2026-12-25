@@ -49,6 +49,10 @@ abstract final class System {
   static Future<bool> askStorage() async =>
       await _channel.invokeMethod<bool>('askStorage') ?? false;
 
+  /// Saves a picture out of [video]. An empty file when there is none.
+  static Future<void> still(String video, String to) =>
+      _channel.invokeMethod('still', {'video': video, 'to': to});
+
   /// Android asks for a yes. Null when installed, otherwise what went wrong.
   static Future<String?> install(String path) => _channel.invokeMethod<String>('install', path);
 

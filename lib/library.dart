@@ -1,3 +1,4 @@
+import 'files.dart';
 import 'server.dart';
 
 /// A folder on the server with everything below it.
@@ -11,6 +12,7 @@ class Folder {
 
   String get name => path.split('/').last;
   List<Entry> get allVideos => [...videos, for (final f in folders) ...f.allVideos];
+  int get allImages => folders.fold(images.length, (n, f) => n + f.allImages);
 }
 
 class Season {
@@ -64,21 +66,31 @@ class Library {
   MediaTitle? titleOf(String video) => _owner[video];
 }
 
+/// What phones, cameras and Windows leave on a pendrive.
+const _notMedia = {'android', 'lost.dir', 'system volume information', r'$recycle.bin'};
+
 /// Reads everything below [root]. [progress] hears how many videos and photos were found.
-Future<Library> scan(Server server, String root, {void Function(int found)? progress}) async {
+/// [drive] is the name of a pendrive, where films and private pictures lie side by side.
+Future<Library> scan(
+  Files files,
+  String root, {
+  String drive = '',
+  void Function(int found)? progress,
+}) async {
   var left = 3000, found = 0; // Folders: a whole drive by mistake must not take forever
   var incomplete = false;
 
   Future<Folder> read(String path, int depth) async {
     final List<Entry> items;
     try {
-      items = await server.list(path);
+      items = await files.list(path);
     } catch (_) {
       if (path == root) rethrow;
       return Folder(path); // One closed folder does not hide the others
     }
     final folders = <Folder>[];
     for (final i in items.where((i) => i.isFolder)) {
+      if (drive.isNotEmpty && _notMedia.contains(i.name.toLowerCase())) continue;
       if (left <= 0 || depth >= 8) {
         incomplete = true;
         break;
@@ -98,8 +110,15 @@ Future<Library> scan(Server server, String root, {void Function(int found)? prog
     return Folder(path, folders: folders, videos: videos, images: images);
   }
 
-  return sortOut(await read(root, 0))..incomplete = incomplete;
+  return sortOut(await read(root, 0), drive: drive)..incomplete = incomplete;
 }
+
+/// `VID_20260101_120000`, `PXL_…`, `IMG_1234`, `VID-20260101-WA0001`, `20260101_120000`
+final _cameraName = RegExp(
+  r'^((vid|img|mov|pxl|dsc|dscn|mvi|gopr|gh\d\d|dji)[ _\-]?\d{3,}|(19|20)\d{6}[ _\-]\d{4,}|'
+  r'whatsapp video|video[ _\-]?\d{4}|screen ?record)',
+  caseSensitive: false,
+);
 
 final _photoFolder = RegExp(r'^(my |all )?(photos?|pictures?|pics?|images?|camera|dcim|gallery)$');
 final _sectionFolder = RegExp(
@@ -159,15 +178,22 @@ EpisodeName? readEpisode(Entry video) {
 }
 
 /// Films, series and photos, told apart by what the folders contain.
-Library sortOut(Folder root) => (_Sorter()..section(root)).finish();
+Library sortOut(Folder root, {String drive = ''}) => (_Sorter(root, drive)..section(root)).finish();
 
 class _Sorter {
+  _Sorter(this._root, this._drive);
+
+  final Folder _root;
+  final String _drive;
+  bool get _onDrive => _drive.isNotEmpty;
+
   final _library = Library();
   final _loose = <String, List<Entry>>{}; // Episodes that lie beside films, by show
 
   /// A folder of titles, such as `Movies` or `Hindi`.
   void section(Folder f) {
     for (final v in f.videos) {
+      if (_onDrive && _cameraName.hasMatch(v.title)) continue; // In the album
       final e = readEpisode(v);
       if (e != null && e.show.isNotEmpty) {
         (_loose[e.show.toLowerCase()] ??= []).add(v);
@@ -175,7 +201,11 @@ class _Sorter {
         _movie(v.title, [v], _art(f, v));
       }
     }
-    if (f.videos.isEmpty) _album(f);
+    if (_onDrive) {
+      _loosePictures(f);
+    } else if (f.videos.isEmpty) {
+      _album(f);
+    }
     for (final s in f.folders) {
       final name = _plain(s.name.replaceAll('-', ' ')).toLowerCase();
       if (_photoFolder.hasMatch(name)) {
@@ -188,6 +218,28 @@ class _Sorter {
     }
   }
 
+  /// Pictures beside films that are not their posters, and clips from a camera.
+  void _loosePictures(Folder f) {
+    final posters = {for (final v in f.videos) _art(f, v)};
+    _album(
+      Folder(
+        f.path,
+        images: [
+          for (final i in f.images)
+            if (!posters.contains(i) && !_artName.hasMatch(_plain(i.title))) i,
+        ],
+        videos: f.videos.where((v) => _cameraName.hasMatch(v.title)).toList(),
+      ),
+      videosToo: true,
+    );
+  }
+
+  /// A holiday with photos and clips, not a film with its poster.
+  bool _isPrivate(Folder f, List<Entry> videos) =>
+      videos.every((v) => _cameraName.hasMatch(v.title)) ||
+      (f.allImages > videos.length + 2 &&
+          videos.every((v) => readEpisode(v) == null && readName(v.title).$2.isEmpty));
+
   void _photos(Folder f) {
     _album(f, videosToo: true);
     f.folders.forEach(_photos);
@@ -199,13 +251,13 @@ class _Sorter {
     if (items.isEmpty || (!videosToo && items.every((i) => _artName.hasMatch(_plain(i.title))))) {
       return;
     }
-    _library.albums.add(Album(f.name, items));
+    _library.albums.add(Album(f.path == _root.path && _onDrive ? _drive : f.name, items));
   }
 
   /// One film or series, or after all a folder of them.
   void _title(Folder f) {
     final everything = f.allVideos;
-    if (everything.isEmpty) return _photos(f);
+    if (everything.isEmpty || (_onDrive && _isPrivate(f, everything))) return _photos(f);
     final real = [
       for (final v in everything)
         if (!_extra.hasMatch(_plain(v.title))) v,

@@ -6,7 +6,8 @@ remote, and small enough for TVs with 2 GB of memory. The app for phones is
 
 ## What it does
 
-- Shows the films, series and photos of an SMB server with pictures, ratings and descriptions.
+- Shows the films, series and photos of an SMB server or a pendrive with pictures, ratings and
+  descriptions.
 - Plays them with mpv. The TV's video chip decodes and draws, so 4K stays smooth.
 - Copies, moves, renames and deletes files on the TV, on pendrives and on the server.
 - Shows the server's temperature, CPU, RAM and storage, in the control room and, if wanted, as small

@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'browse.dart';
 import 'control.dart';
 import 'details.dart';
+import 'files.dart';
 import 'info.dart';
 import 'library.dart';
 import 'look.dart';
@@ -20,6 +21,7 @@ import 'settings.dart';
 import 'setup.dart';
 import 'status.dart';
 import 'store.dart';
+import 'system.dart';
 import 'update.dart';
 
 /// One thing to choose on the home page.
@@ -76,11 +78,16 @@ enum _Tab {
 
 /// Tabs that switch as the focus moves over them. The library shows the chosen title in large, and
 /// rows of films, series and photos below it.
+///
+/// With [drive] the same for a pendrive, as a page of its own.
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key, required this.store, this.server});
+  const HomeScreen({super.key, required this.store, this.server, this.drive});
 
   final Store store;
   final Server? server;
+  final LocalFiles? drive;
+
+  Files? get files => drive ?? server;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -91,7 +98,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   final _catalog = Catalog();
   final _tabs = {for (final t in _Tab.values) t: FocusNode()};
-  late _Tab _tab = widget.server == null ? _Tab.control : _Tab.home;
+  late _Tab _tab = widget.files == null ? _Tab.control : _Tab.home;
   late final _policy = RowByRow(chosen: () => _tabs[_tab]);
   late final _rowPolicy = RowByRow(follow: false, chosen: () => _tabs[_tab]);
   ScrollController _scroll = ScrollController();
@@ -106,13 +113,15 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.files != null) _load();
+    if (widget.drive != null) return System.changes.addListener(_checkDrive);
     homeServer = widget.server;
-    if (widget.server != null) _load();
     _updates = Timer(const Duration(seconds: 3), () => checkQuietly(context, widget.store));
   }
 
   @override
   void dispose() {
+    System.changes.removeListener(_checkDrive);
     _settle?.cancel();
     _updates?.cancel();
     _catalog.dispose();
@@ -121,9 +130,18 @@ class _HomeScreenState extends State<HomeScreen> {
     for (final node in _tabs.values) {
       node.dispose();
     }
-    if (homeServer == widget.server) homeServer = null; // Unless a new home took over
+    if (widget.drive == null && homeServer == widget.server) {
+      homeServer = null; // Unless a new home took over
+    }
     widget.server?.close().ignore();
     super.dispose();
+  }
+
+  /// Leaves when the pendrive was pulled out.
+  Future<void> _checkDrive() async {
+    final volumes = await System.volumes();
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+    if (!volumes.any((v) => v.path == widget.drive!.root)) Navigator.pop(context);
   }
 
   Future<void> _load() async {
@@ -133,10 +151,11 @@ class _HomeScreenState extends State<HomeScreen> {
       _found = 0;
     });
     try {
-      await _server.start();
+      await _files.start();
       final library = await scan(
-        _server,
-        _server.root,
+        _files,
+        _files.root,
+        drive: widget.drive?.name ?? '',
         progress: (n) {
           if (mounted) setState(() => _found = n);
         },
@@ -148,13 +167,13 @@ class _HomeScreenState extends State<HomeScreen> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _tab == _Tab.home && _tabs[_tab]!.hasFocus) _enter();
       });
-      await _catalog.fill(library);
+      await _catalog.fill(library, onlySure: widget.drive != null);
     } catch (e) {
       if (mounted) setState(() => _problem = explain(e));
     }
   }
 
-  Server get _server => widget.server!;
+  Files get _files => widget.files!;
 
   void _select(_Tab tab) {
     if (tab == _tab) return;
@@ -189,8 +208,10 @@ class _HomeScreenState extends State<HomeScreen> {
           curve: Curves.easeOutCubic,
         );
       }
-    } else if (_tab != _Tab.home && widget.server != null) {
+    } else if (_tab != _Tab.home && widget.files != null) {
       _tabs[_Tab.home]!.requestFocus();
+    } else if (widget.drive != null) {
+      Navigator.pop(context);
     } else {
       SystemNavigator.pop();
     }
@@ -199,6 +220,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _go(Widget screen, {bool video = false}) async {
     await Navigator.push(context, video ? curtain<void>(screen) : page<void>(screen));
     if (!mounted) return;
+    if (widget.drive != null) _checkDrive();
     setState(() {}); // Shows the new progress, perhaps in a new first row
     WidgetsBinding.instance.addPostFrameCallback((_) => _scrollTo(_row));
   }
@@ -207,7 +229,7 @@ class _HomeScreenState extends State<HomeScreen> {
     video: true,
     PlayerScreen(
       store: widget.store,
-      files: _server,
+      files: _files,
       videos: title.videos,
       first: from,
       about: (v) => About.of(title, _catalog.of(title), v),
@@ -215,17 +237,18 @@ class _HomeScreenState extends State<HomeScreen> {
   );
 
   void _open(MediaTitle title) => _go(
-    DetailsScreen(store: widget.store, server: _server, title: title, info: _catalog.of(title)),
+    DetailsScreen(store: widget.store, files: _files, title: title, info: _catalog.of(title)),
   );
 
-  ImageProvider? _own(Entry? picture) => picture == null ? null : _server.picture(picture.path);
+  ImageProvider? _own(Entry? picture) => picture == null ? null : _files.look(picture);
 
-  static Entry? _cover(Album a) => a.items.where((i) => isImage(i.name)).firstOrNull;
+  static Entry? _cover(Album a) =>
+      a.items.where((i) => isImage(i.name)).firstOrNull ?? a.items.firstOrNull;
 
   _Item _titleItem(MediaTitle t) => _Item(t.name, () => _open(t), title: t);
   _Item _albumItem(Album a) => _Item(a.name, () => _openAlbum(a), album: a);
 
-  void _openAlbum(Album a) => _go(AlbumScreen(store: widget.store, files: _server, album: a));
+  void _openAlbum(Album a) => _go(AlbumScreen(store: widget.store, files: _files, album: a));
 
   _Item _photoItem(Album a, Entry e) => _Item(
     e.title,
@@ -234,8 +257,8 @@ class _HomeScreenState extends State<HomeScreen> {
       _go(
         video: !isImage(e.name),
         isImage(e.name)
-            ? PhotoScreen(files: _server, photos: photos, first: photos.indexOf(e))
-            : PlayerScreen(store: widget.store, files: _server, videos: [e], first: e),
+            ? PhotoScreen(files: _files, photos: photos, first: photos.indexOf(e))
+            : PlayerScreen(store: widget.store, files: _files, videos: [e], first: e),
       );
     },
     album: a,
@@ -256,8 +279,8 @@ class _HomeScreenState extends State<HomeScreen> {
       picture: info != null
           ? SavedPicture(info.card)
           : photo != null
-          ? (isImage(photo.name) ? _own(photo) : null)
-          : _own(t?.art ?? (a == null ? null : _cover(a))),
+          ? _own(photo)
+          : _own(t == null ? _cover(a!) : t.art ?? t.videos.first),
       logo: info == null ? null : SavedPicture(info.logo),
       progress: item.video != null
           ? widget.store.progress[item.video!.path]?.fraction
@@ -343,11 +366,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (item == null || item.more) return const SizedBox();
     final t = item.title, a = item.album, photo = item.photo;
     if (photo != null) {
-      return Showcase(
-        name: a!.name,
-        facts: [photo.title],
-        picture: isImage(photo.name) ? _own(photo) : null,
-      );
+      return Showcase(name: a!.name, facts: [photo.title], picture: _own(photo));
     }
     if (a != null) {
       return Showcase(
@@ -361,7 +380,7 @@ class _HomeScreenState extends State<HomeScreen> {
       name: t.name,
       info: info,
       facts: factsOf(t, info),
-      picture: info == null ? _own(t.art) : null,
+      picture: info == null ? _own(t.art ?? t.videos.first) : null,
     );
   }
 
@@ -385,8 +404,8 @@ class _HomeScreenState extends State<HomeScreen> {
                   from: Offset(36.0 * _way, 0),
                   child: BrowseScreen(
                     store: widget.store,
-                    files: _server,
-                    path: _server.root,
+                    files: _files,
+                    path: _files.root,
                     tabs: _policy,
                   ),
                 ),
@@ -400,14 +419,15 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
             // With keys, or a page that goes away takes the state of these with it
-            Positioned.fill(
-              key: const ValueKey('control'),
-              child: ControlRoom(
-                store: widget.store,
-                server: widget.server,
-                visible: _tab == _Tab.control,
+            if (widget.drive == null)
+              Positioned.fill(
+                key: const ValueKey('control'),
+                child: ControlRoom(
+                  store: widget.store,
+                  server: widget.server,
+                  visible: _tab == _Tab.control,
+                ),
               ),
-            ),
             Positioned(key: const ValueKey('menu'), left: 48, right: 48, top: 22, child: _menu()),
           ],
         ),
@@ -417,9 +437,18 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _menu() => Row(
     children: [
-      const Text(
-        'AeroFiles',
-        style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: accent),
+      if (widget.drive != null) ...[
+        const Icon(Icons.usb, size: 20, color: accent),
+        const SizedBox(width: 6),
+      ],
+      ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 170),
+        child: Text(
+          widget.drive?.name ?? 'AeroFiles',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: accent),
+        ),
       ),
       const SizedBox(width: 20),
       Expanded(
@@ -428,7 +457,9 @@ class _HomeScreenState extends State<HomeScreen> {
           child: Row(
             children: [
               for (final t in _Tab.values)
-                if (widget.server != null || t.index >= _Tab.control.index)
+                if (widget.drive != null
+                    ? t.index <= _Tab.folders.index
+                    : widget.server != null || t.index >= _Tab.control.index)
                   Pill(
                     label: t.label,
                     filled: false,
@@ -451,9 +482,12 @@ class _HomeScreenState extends State<HomeScreen> {
     if (library == null || _problem.isNotEmpty) return _waiting();
     final rows = _rows(library);
     final note = rows.isEmpty
-        ? 'There is nothing here yet.'
+        ? widget.drive != null && _tab == _Tab.home
+              ? 'There are no videos or photos on this pendrive. Its other files are in Folders.'
+              : 'There is nothing here yet.'
         : library.incomplete
-        ? 'This folder is very large, so only a part is shown. Choose a smaller one in Server settings.'
+        ? 'This is very large, so only a part is shown. '
+              '${widget.drive != null ? 'The rest is in Folders.' : 'Choose a smaller folder in Server settings.'}'
         : '';
     return ListenableBuilder(
       listenable: _catalog,
@@ -537,12 +571,13 @@ class _HomeScreenState extends State<HomeScreen> {
           Text(_problem, style: const TextStyle(fontSize: 16, color: problemColor)),
           const SizedBox(height: 10),
           TvRow(icon: Icons.refresh, title: 'Try again', onPressed: _retry),
-          TvRow(
-            icon: Icons.settings,
-            title: 'Server settings',
-            detail: _server.config.host,
-            onPressed: () => _go(SetupScreen(store: widget.store, config: _server.config)),
-          ),
+          if (widget.server != null)
+            TvRow(
+              icon: Icons.settings,
+              title: 'Server settings',
+              detail: widget.server!.config.host,
+              onPressed: () => _go(SetupScreen(store: widget.store, config: widget.server!.config)),
+            ),
         ],
       ],
     ),

@@ -1,7 +1,7 @@
 name: aerofiles_tv
 description: "Movies, series, photos and files from a home server and pendrives, for Android TV."
 publish_to: 'none'
-version: 1.1.0+5
+version: 1.2.0+6
 
 environment:
   sdk: ^3.12.2

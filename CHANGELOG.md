@@ -2,6 +2,13 @@
 
 Newest first. Versions follow [Semantic Versioning](https://semver.org).
 
+## 1.2.0
+
+- A pendrive opens as a gallery with its movies, series and photos. Its files are on the last tab.
+- Camera clips and folders with holiday photos and videos are shown as albums, not as films.
+- Videos on a pendrive show a picture from the video. Only films with a year in their name and series
+  with numbered episodes are looked up online.
+
 ## 1.1.0
 
 - Control room: the server's temperature, CPU, RAM and storage. Needs Glances on the server.

@@ -146,13 +146,16 @@ class Catalog extends ChangeNotifier {
 
   /// Asks for what is not known yet. Ratings are asked for again after a month, unknown titles
   /// after two days.
-  Future<void> fill(Library library) async {
+  ///
+  /// [onlySure] leaves out what may be a private video: films without a year, and series without
+  /// numbered episodes.
+  Future<void> fill(Library library, {bool onlySure = false}) async {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final open = [
       for (final t in [...library.movies, ...library.series])
         if (_saved[_key(t)] case final s
             when s == null || now - (s['at'] as int) > (s['info'] == null ? 2 : 30) * 86400)
-          t,
+          if (!onlySure || isPublic(t)) t,
     ];
     if (open.isEmpty) return;
     var next = 0;
@@ -175,6 +178,10 @@ class Catalog extends ChangeNotifier {
       await _file.writeAsString(jsonEncode(_saved));
     } catch (_) {}
   }
+
+  @visibleForTesting
+  static bool isPublic(MediaTitle t) =>
+      t.isSeries ? t.videos.any((v) => readEpisode(v) != null) : t.year.isNotEmpty;
 
   Future<TitleInfo?> _find(MediaTitle t) async {
     final kind = t.isSeries ? 'series' : 'movie';

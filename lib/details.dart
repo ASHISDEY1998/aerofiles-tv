@@ -4,6 +4,7 @@ import 'info.dart';
 import 'library.dart';
 import 'look.dart';
 import 'controls.dart';
+import 'files.dart';
 import 'motion.dart';
 import 'player.dart';
 import 'server.dart';
@@ -14,13 +15,13 @@ class DetailsScreen extends StatefulWidget {
   const DetailsScreen({
     super.key,
     required this.store,
-    required this.server,
+    required this.files,
     required this.title,
     this.info,
   });
 
   final Store store;
-  final Server server;
+  final Files files;
   final MediaTitle title;
   final TitleInfo? info;
 
@@ -69,7 +70,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
       curtain<void>(
         PlayerScreen(
           store: widget.store,
-          files: widget.server,
+          files: widget.files,
           videos: _title.videos,
           first: video,
           about: (v) => About.of(_title, widget.info, v),
@@ -128,9 +129,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
                 name: t.name,
                 info: info,
                 facts: factsOf(t, info),
-                picture: info == null && t.art != null
-                    ? NetworkImage(widget.server.address(t.art!.path))
-                    : null,
+                picture: info == null ? widget.files.look(t.art ?? t.videos.first) : null,
                 heading: shown == null ? '' : _label(shown),
                 overview: shown == null || (about?.overview ?? '').isEmpty ? null : about!.overview,
                 top: t.isSeries ? 27 : 96,
@@ -220,7 +219,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
                             picture: picture.isNotEmpty
                                 ? SavedPicture(picture)
                                 : info == null
-                                ? null
+                                ? widget.files.look(v)
                                 : SavedPicture(info.card),
                             progress: widget.store.progress[v.path]?.fraction,
                             seen: widget.store.watched.contains(v.path),

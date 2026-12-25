@@ -47,7 +47,7 @@ class AlbumScreen extends StatelessWidget {
                   final item = album.items[i];
                   final photo = isImage(item.name);
                   return _Tile(
-                    picture: photo ? files.picture(item.path) : null,
+                    picture: files.look(item),
                     name: item.title,
                     autofocus: i == 0,
                     onPressed: () => Navigator.push(

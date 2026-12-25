@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'browse.dart';
 import 'dialogs.dart';
 import 'files.dart';
+import 'home.dart';
 import 'install.dart';
 import 'main.dart';
 import 'motion.dart';
@@ -63,11 +64,12 @@ class _ControlRoomState extends State<ControlRoom> with WidgetsBindingObserver {
   }
 
   Future<void> _plugged(Volume v) async {
-    final install = await choose<bool>(context, '${v.name} is connected', [
-      (Icons.folder_open, 'Open files', false),
-      (Icons.download, 'Install apps from it', true),
+    final open = await choose<Future<void> Function()>(context, '${v.name} is connected', [
+      (Icons.photo_library, 'Movies, series and photos', () => _gallery(v)),
+      (Icons.folder_open, 'All files', () => _browse(v)),
+      (Icons.download, 'Install apps from it', () => _install([v])),
     ], text: '${sizeText(v.free)} free of ${sizeText(v.total)}');
-    if (install != null && mounted) await (install ? _install([v]) : _browse(v));
+    if (open != null && mounted) await open();
   }
 
   Future<void> _go(Widget screen) async {
@@ -102,6 +104,12 @@ class _ControlRoomState extends State<ControlRoom> with WidgetsBindingObserver {
     );
   }
 
+  /// The films, series and photos of a pendrive, with its files on the last tab.
+  Future<void> _gallery(Volume v) async {
+    if (!await _allowed() || !mounted) return;
+    await _go(HomeScreen(store: widget.store, drive: _files(v)));
+  }
+
   Future<void> _install(List<Volume> volumes) async {
     if (!await _allowed() || !mounted) return;
     await _go(ApkScreen(places: volumes.map(_files).toList()));
@@ -125,7 +133,7 @@ class _ControlRoomState extends State<ControlRoom> with WidgetsBindingObserver {
               name: v.removable ? v.name : 'TV storage',
               detail: '${sizeText(v.free)} free of ${sizeText(v.total)}',
               used: v.total == 0 ? null : 1 - v.free / v.total,
-              onPressed: () => _browse(v),
+              onPressed: () => v.removable ? _gallery(v) : _browse(v),
             ),
           if (own != null)
             _Card(

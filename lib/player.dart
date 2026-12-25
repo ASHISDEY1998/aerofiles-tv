@@ -12,6 +12,7 @@ import 'main.dart';
 import 'motion.dart';
 import 'server.dart';
 import 'status.dart';
+import 'stills.dart';
 import 'store.dart';
 
 /// Plays [videos] one after another, starting with [first].
@@ -244,6 +245,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       await _ready;
       await widget.files.start();
       final address = widget.files.address(video.path);
+      await VideoStill.pause();
       if (_gone) return;
       if (_software) {
         _software = false; // Each video gets its try with the video chip
@@ -647,6 +649,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     if (_gone) return;
     _remember();
     _gone = true;
+    VideoStill.resume();
     WidgetsBinding.instance.removeObserver(this);
     for (final t in [_hide, _jump, _save, _reports, _check, _pulse]) {
       t?.cancel();
