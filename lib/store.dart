@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'home_assistant.dart';
 import 'server.dart';
 import 'status.dart';
+import 'tuning.dart';
 
 const channel = MethodChannel('com.aerofiles.tv/native');
 
@@ -53,9 +54,13 @@ class Store {
   String get subtitleLanguage => _prefs.getString('subtitles') ?? '';
   Future<void> setSubtitleLanguage(String name) => _prefs.setString('subtitles', name);
 
-  /// 0 small, 1 medium, 2 large.
-  int get subtitleSize => (_prefs.getInt('subtitleSize') ?? 1).clamp(0, 2);
-  Future<void> setSubtitleSize(int size) => _prefs.setInt('subtitleSize', size);
+  /// Which of the names of [t] is chosen.
+  int tune(Tune t) => (_prefs.getInt(t.name) ?? t.first).clamp(0, t.names.length - 1);
+  Future<void> setTune(Tune t, int choice) => _prefs.setInt(t.name, choice);
+
+  /// How much later the sound comes, in ms. A soundbar is always late by the same.
+  int get audioDelay => (_prefs.getInt('audioDelay') ?? 0).clamp(-maxDelay, maxDelay);
+  Future<void> setAudioDelay(int ms) => _prefs.setInt('audioDelay', ms.clamp(-maxDelay, maxDelay));
 
   /// When the server's state is shown over a video, and which parts of it.
   GaugeMode get gauges => GaugeMode.values.asNameMap()[_prefs.getString('gauges')] ?? GaugeMode.off;

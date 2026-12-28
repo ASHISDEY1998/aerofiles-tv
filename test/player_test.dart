@@ -12,11 +12,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// mpv, as far as the player screen talks to it.
 class _Native implements PlatformPlayer {
+  final set = <String, String>{}, has = <String, String>{'vo-configured': 'yes'};
   @override
   Future<void> get waitForPlayerInitialization async {}
-  Future<void> setProperty(String k, String v, {bool waitForInitialization = true}) async {}
-  Future<String> getProperty(String k, {bool waitForInitialization = true}) async =>
-      k == 'vo-configured' ? 'yes' : '0';
+  Future<void> setProperty(String k, String v, {bool waitForInitialization = true}) async =>
+      set[k] = v;
+  Future<String> getProperty(String k, {bool waitForInitialization = true}) async => has[k] ?? '0';
   Future<void> command(List<String> c) async {}
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
@@ -27,8 +28,21 @@ class _Player extends Fake implements Player {
   final opened = <String>[];
   Completer<void>? slow; // The next video stays in the middle of opening
 
+  final native = _Native();
+  final length = StreamController<Duration>.broadcast(),
+      moved = StreamController<Duration>.broadcast();
+  final sought = <int>[];
+  int pauses = 0;
+  double? rate;
+
   @override
-  PlatformPlayer? get platform => _Native();
+  PlatformPlayer? get platform => native;
+  @override
+  Future<void> seek(Duration to) async => sought.add(to.inSeconds);
+  @override
+  Future<void> pause() async => pauses++;
+  @override
+  Future<void> setRate(double to) async => rate = to;
   @override
   PlayerState state = const PlayerState();
   @override
@@ -36,8 +50,8 @@ class _Player extends Fake implements Player {
     const Stream.empty(),
     playing.stream,
     ended.stream,
-    const Stream.empty(), //
-    const Stream.empty(),
+    moved.stream,
+    length.stream,
     const Stream.empty(),
     const Stream.empty(),
     const Stream.empty(),
@@ -109,8 +123,8 @@ void main() {
     curtain<void>(PlayerScreen(store: store, files: _Files(), videos: _videos, first: video)),
   );
 
-  Future<void> start(WidgetTester tester) async {
-    SharedPreferences.setMockInitialValues({});
+  Future<void> start(WidgetTester tester, [Map<String, Object> saved = const {}]) async {
+    SharedPreferences.setMockInitialValues(saved);
     store = await Store.open();
     players = [];
     calls = [];
@@ -122,7 +136,14 @@ void main() {
     };
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(channel, (call) async {
-      calls.add(call.arguments is bool ? '${call.method} ${call.arguments}' : call.method);
+      final value = call.arguments;
+      calls.add(value is bool || value is int ? '${call.method} $value' : call.method);
+      if (call.method == 'screenModes') {
+        return [
+          for (final (id, rate) in [(1, 60.0), (1, 60.0), (3, 50.0), (4, 48.0)])
+            [id, 3840, 2160, rate],
+        ];
+      }
       if (call.method == 'videoOpen') {
         // Android answers a little later with the screen area
         Timer(const Duration(milliseconds: 20), () {
@@ -217,6 +238,140 @@ void main() {
     players.single.playing.add(true);
     await tester.pump();
     expect(calls, contains('videoAwake true'));
+    await leave(tester);
+  });
+
+  testWidgets('the saved settings reach the video engine', (tester) async {
+    await start(tester, {
+      'boost': 2, 'passthrough': 1, 'audioDelay': 150, 'speed': 3, 'jump': 3, //
+      'decoder': 1, 'shape': 4,
+    });
+    final player = players.single, set = player.native.set;
+    expect(set['volume'], '126');
+    expect(set['audio-spdif'], 'ac3,eac3,dts');
+    expect(set['audio-delay'], '0.15');
+    expect((set['vo'], set['hwdec']), ('gpu', 'no'));
+    expect(double.parse(set['video-aspect-override']!), closeTo(4 / 3, 0.001));
+    expect(player.rate, 1.25);
+    player.at(100, 1000);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump(const Duration(seconds: 1));
+    expect(player.sought, [130]);
+    await leave(tester);
+  });
+
+  testWidgets('without choices everything is as it was', (tester) async {
+    await start(tester);
+    final player = players.single, set = player.native.set;
+    expect((set['volume'], set['audio-spdif'], set['audio-delay']), ('100', '', '0.0'));
+    expect((set['vo'], set['hwdec']), ('mediacodec_embed', 'mediacodec'));
+    expect((set['panscan'], set['keepaspect'], set['video-unscaled']), ('0', 'yes', 'no'));
+    expect(player.rate, isNull);
+    player.native.has['container-fps'] = '25';
+    player.length.add(const Duration(seconds: 1000));
+    await settle(tester);
+    expect(calls.where((c) => c.startsWith('screenMode')), isEmpty);
+    await leave(tester);
+  });
+
+  testWidgets('the refresh rate follows the video, and goes back at the end', (tester) async {
+    await start(tester, {'refresh': 1});
+    players.single.native.has['container-fps'] = '25.0';
+    players.single.length.add(const Duration(seconds: 1000));
+    await settle(tester);
+    expect(calls, contains('screenMode 3'));
+    // The TV still names 60, as a TCL does: the next video must not be left with 50
+    players.single.native.has['container-fps'] = '30';
+    players.single.length.add(const Duration(seconds: 900));
+    await settle(tester);
+    Navigator.pop(tester.element(find.byType(PlayerScreen)));
+    await settle(tester);
+    expect(calls.where((c) => c.startsWith('screenMode ')), [
+      'screenMode 3',
+      'screenMode 1',
+      'screenMode 0',
+    ]);
+    await leave(tester);
+  });
+
+  testWidgets('an intro is skipped by itself, but only once', (tester) async {
+    await start(tester, {'intros': 1});
+    final player = players.single;
+    player.native.has.addAll({
+      'chapter-list/count': '2',
+      'chapter-list/0/title': 'Opening',
+      'chapter-list/0/time': '0',
+      'chapter-list/1/title': 'Part 1',
+      'chapter-list/1/time': '90',
+    });
+    player.at(1, 1500);
+    player.length.add(const Duration(seconds: 1500));
+    await settle(tester);
+    player.moved.add(const Duration(seconds: 1));
+    await settle(tester);
+    expect(player.sought, [90]);
+    player.at(5, 1500);
+    player.moved.add(const Duration(seconds: 5)); // Went back to see it
+    await settle(tester);
+    expect(player.sought, [90]);
+    expect(find.text('Skip intro'), findsOneWidget);
+    await leave(tester);
+  });
+
+  Future<void> openMore(WidgetTester tester) async {
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await settle(tester);
+    await tester.tap(find.byIcon(Icons.tune));
+    await settle(tester);
+  }
+
+  testWidgets('repeat one, and repeat all', (tester) async {
+    await start(tester);
+    final player = players.single;
+    await openMore(tester);
+    await tester.tap(find.text('Repeat'));
+    await settle(tester);
+    expect(find.text('This video'), findsOneWidget);
+    player.at(999, 1000);
+    player.ended.add(true);
+    await settle(tester);
+    expect(player.opened, ['M/1.mkv', 'M/1.mkv']);
+    await openMore(tester);
+    await tester.tap(find.text('Repeat'));
+    await settle(tester);
+    expect(find.text('All videos here'), findsOneWidget);
+    for (var i = 0; i < 3; i++) {
+      player.at(999, 1000);
+      player.ended.add(true);
+      await settle(tester);
+    }
+    expect(player.opened.skip(2), ['M/2.mkv', 'M/3.mkv', 'M/1.mkv']);
+    await leave(tester);
+  });
+
+  testWidgets('the sleep timer pauses, or stops after this video', (tester) async {
+    await start(tester);
+    final player = players.single..at(100, 5000);
+    await openMore(tester);
+    await tester.tap(find.text('Sleep timer'));
+    await settle(tester);
+    await tester.tap(find.text('15 minutes'));
+    await settle(tester);
+    expect(find.text('In 15 min'), findsOneWidget);
+    await tester.pump(const Duration(minutes: 14));
+    expect(player.pauses, 0);
+    await tester.pump(const Duration(minutes: 2));
+    expect(player.pauses, 1);
+    expect(store.progress.keys, ['M/1.mkv']);
+    await tester.tap(find.text('Sleep timer'));
+    await settle(tester);
+    await tester.tap(find.text('After this video'));
+    await settle(tester);
+    player.at(4990, 5000);
+    player.ended.add(true);
+    await settle(tester);
+    expect(player.opened, ['M/1.mkv']);
+    expect(find.byType(PlayerScreen), findsNothing);
     await leave(tester);
   });
 

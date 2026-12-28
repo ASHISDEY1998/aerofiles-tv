@@ -107,7 +107,8 @@ void main() {
             onEpisodes: () => done.add('episodes'),
             onSound: () => done.add('sound'),
             onSpeed: () => done.add('speed'),
-            onFill: () => done.add('fill'),
+            onPicture: () => done.add('picture'),
+            onMore: () => done.add('more'),
           ),
         ),
       ),
@@ -121,11 +122,21 @@ void main() {
 
     play.requestFocus();
     await tester.pump();
-    for (var i = 0; i < 8; i++) {
+    for (var i = 0; i < 9; i++) {
       await press(LogicalKeyboardKey.select);
       await press(LogicalKeyboardKey.arrowRight);
     }
-    expect(done, ['play', 'restart', 'previous', 'next', 'episodes', 'sound', 'speed', 'fill']);
+    expect(done, [
+      'play',
+      'restart',
+      'previous',
+      'next',
+      'episodes',
+      'sound',
+      'speed',
+      'picture',
+      'more',
+    ]);
     done.clear();
     await press(LogicalKeyboardKey.arrowUp);
     await press(LogicalKeyboardKey.arrowRight);
@@ -157,7 +168,8 @@ void main() {
             onNext: () => done.add('next'),
             onSound: () {},
             onSpeed: () {},
-            onFill: () {},
+            onPicture: () {},
+            onMore: () {},
           ),
         ),
       ),

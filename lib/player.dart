@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'controls.dart';
+import 'dialogs.dart';
 import 'files.dart';
 import 'main.dart';
 import 'motion.dart';
@@ -14,6 +15,9 @@ import 'server.dart';
 import 'status.dart';
 import 'stills.dart';
 import 'store.dart';
+import 'tuning.dart';
+
+enum _Repeat { off, one, all }
 
 /// Plays [videos] one after another, starting with [first].
 ///
@@ -75,19 +79,35 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   double _delay = 0; // Of the subtitles, in seconds
 
   /// The TV's video chip cannot decode this video, so mpv decodes and draws it.
-  bool _software = false;
+  late bool _software = _wantsSoftware;
   Timer? _check;
   List<int>? _rect;
   bool _info = true; // Title and time
   bool _buttons = false;
-  bool _fill = false;
+
+  /// Openings that were skipped by themselves: who goes back into one wants to see it.
+  final _skipped = <Duration>{};
+  _Repeat _repeat = _Repeat.off;
+  Timer? _sleep;
+  DateTime? _sleepAt;
+  bool _sleepAfter = false; // Stops at the end of this video
+
+  /// What the TV was asked to show. Some TVs do it, but go on naming the usual one.
+  ScreenMode? _mode;
+
   bool _gone = false;
   String _problem = '';
 
   late final _gauges = PlayerGauges.of(widget.store, fromServer: widget.files is Server);
 
   Entry get _now => widget.videos[_index];
-  bool get _hasNext => _index + 1 < widget.videos.length;
+  int? get _next {
+    if (_index + 1 < widget.videos.length) return _index + 1;
+    return _repeat == _Repeat.all ? 0 : null;
+  }
+
+  Store get _store => widget.store;
+  bool get _wantsSoftware => !widget.live && _store.tune(Tune.decoder) == 1;
   About _about(Entry v) => widget.about?.call(v) ?? About.file(v);
 
   (String, Duration)? get _opening =>
@@ -98,7 +118,10 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     final from = nextFrom(_chapters, s.duration);
     return !widget.live &&
         _loaded != null &&
-        _hasNext &&
+        _next != null &&
+        _next != _index &&
+        _repeat != _Repeat.one &&
+        !_sleepAfter &&
         !_stay &&
         _target == null &&
         from != null &&
@@ -128,10 +151,13 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       s.position.listen((at) {
         if (at.inSeconds == _second) return; // Drawing more often costs frames
         _second = at.inSeconds;
+        _skipIntro();
         if (_info || _chapters.isNotEmpty || _offersNext) _refresh();
       }),
       s.duration.listen((length) {
-        if (length > Duration.zero) _readChapters(_now);
+        if (length <= Duration.zero) return;
+        _readChapters(_now);
+        _matchScreen().ignore();
       }),
       s.videoParams.listen((_) => _refresh()),
       s.tracks.listen((_) {
@@ -188,13 +214,71 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
         'demuxer-lavf-o': 'scan_all_pmts=1,correct_ts_overflow=1',
         'force-seekable': 'yes',
         'cache-secs': '60',
+        'volume-max': '${volumes.last}',
+        'volume': '${volumes[_store.tune(Tune.boost)]}',
+        'audio-spdif': _spdif,
+        'audio-delay': '${_store.audioDelay / 1000}',
       },
     });
+    await _shapeSoftware();
+    if (_rate != 1) await _player.setRate(_rate);
     await channel.invokeMethod('videoOpen');
     await _firstSurface.future.timeout(const Duration(seconds: 5));
   }
 
   dynamic get _native => _player.platform;
+
+  String get _spdif => _store.tune(Tune.passthrough) == 1 ? 'ac3,eac3,dts' : '';
+
+  /// Where the TV's video chip draws, [_place] gives the picture its shape. mpv would do it twice.
+  Future<void> _shapeSoftware() =>
+      _set(mpvShape(_software && !widget.live ? _store.tune(Tune.shape) : 0));
+
+  Future<void> _decodeWith({required bool software}) async {
+    if (_software == software) return;
+    _software = software;
+    _rect = null;
+    await _shapeSoftware();
+    await _useSurface(_surface);
+  }
+
+  Future<(ScreenMode, List<ScreenMode>)?> _screenModes() async {
+    final read = await channel.invokeListMethod<List<Object?>>('screenModes');
+    if (read == null || read.isEmpty) return null;
+    final all = [
+      for (final m in read)
+        ScreenMode(m[0]! as int, m[1]! as int, m[2]! as int, (m[3]! as num).toDouble()),
+    ];
+    return (_mode ?? all.first, all.sublist(1));
+  }
+
+  /// Lets the TV show as many pictures a second as the video has, or a multiple of it.
+  Future<void> _matchScreen() async {
+    if (widget.live) return;
+    if (_store.tune(Tune.refresh) == 0) return _usualScreen();
+    final video = _now;
+    final read = await _native.getProperty('container-fps', waitForInitialization: false) as String;
+    final modes = await _screenModes();
+    if (_gone || _now != video || modes == null) return;
+    final mode = modeFor(double.tryParse(read) ?? 0, modes.$1, modes.$2);
+    if (mode == null) return;
+    debugPrint('player: $read pictures a second, the TV goes to ${mode.rate}');
+    _mode = mode;
+    await channel.invokeMethod('screenMode', mode.id);
+  }
+
+  Future<void> _usualScreen() async {
+    if (_mode == null) return;
+    _mode = null;
+    await channel.invokeMethod('screenMode', 0);
+  }
+
+  void _skipIntro() {
+    if (_store.tune(Tune.intros) == 0 || _loaded == null) return;
+    final end = _opening?.$2;
+    if (end == null || !_skipped.add(end)) return;
+    _player.seek(end);
+  }
 
   Future<void> _set(Map<String, String> settings) async {
     for (final e in settings.entries) {
@@ -254,9 +338,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       timer.cancel();
       if (_software) return;
       debugPrint('player: no picture from the video chip, using software');
-      _software = true;
-      _rect = null;
-      await _useSurface(_surface);
+      await _decodeWith(software: true);
       _refresh();
     });
   }
@@ -269,6 +351,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     _target = null;
     _chapters = const [];
     _stay = _resting = _soundSet = _subtitlesSet = false;
+    _skipped.clear();
     _jump?.cancel();
     _show();
     try {
@@ -277,12 +360,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       if (late()) return;
       await VideoStill.pause();
       if (late()) return;
-      if (_software) {
-        _software = false; // Each video gets its try with the video chip
-        _rect = null;
-        await _useSurface(_surface);
-        if (late()) return;
-      }
+      // Each video gets its try with the video chip
+      await _decodeWith(software: _wantsSoftware);
+      if (late()) return;
       await _player.open(Media(address, start: widget.store.progress[video.path]?.position));
       if (late()) return;
       _loaded = video;
@@ -391,8 +471,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     _remember();
     if (!mounted) return;
     _closePanels();
-    if (_hasNext && !_stay) {
-      _index++;
+    final next = _repeat == _Repeat.one ? _index : _next;
+    if (next != null && !_sleepAfter && (!_stay || _repeat == _Repeat.one)) {
+      _index = next;
       _open();
     } else {
       Navigator.pop(context);
@@ -406,7 +487,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   }
 
   void _skip(int by) {
-    final next = _index + by;
+    var next = _index + by;
+    if (_repeat == _Repeat.all) next %= widget.videos.length;
     if (next < 0 || next >= widget.videos.length) return;
     _remember();
     _index = next;
@@ -434,7 +516,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   KeyEventResult _arrow(KeyEvent event, int direction) {
     if (event is KeyUpEvent) return KeyEventResult.ignored;
     _repeats = event is KeyRepeatEvent ? _repeats + 1 : 0;
-    _seek(direction * seekStep(_repeats));
+    _seek(direction * seekStep(_repeats, jumps[_store.tune(Tune.jump)]));
     return KeyEventResult.handled;
   }
 
@@ -552,9 +634,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       context,
       title,
       (_) => StatefulBuilder(
-        builder: (_, set) => ListView(
+        builder: (_, set) => Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 27),
-          children: rows(() => set(() {})),
+          child: ListView(children: rows(() => set(() {}))),
         ),
       ),
     );
@@ -612,13 +694,14 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
             changed();
           }),
         if (subtitles.isNotEmpty) ...[
-          _heading('Subtitle size'),
-          for (final (i, name) in ['Small', 'Medium', 'Large'].indexed)
-            _option(name, widget.store.subtitleSize == i, () {
-              widget.store.setSubtitleSize(i);
-              changed();
-              _refresh();
-            }),
+          _heading('How subtitles look'),
+          for (final t in const [
+            Tune.subtitleSize,
+            Tune.subtitleColor,
+            Tune.subtitleBack,
+            Tune.subtitlePlace,
+          ])
+            _tuneRow(t, changed),
           _heading('Subtitle timing'),
           for (final (label, by) in [('Show earlier', -0.5), ('Show later', 0.5)])
             TvRow(
@@ -631,14 +714,173 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
               },
             ),
         ],
+        _heading('Sound timing and volume, for all videos'),
+        for (final (label, by) in [('Sound earlier', -delayStep), ('Sound later', delayStep)])
+          TvRow(
+            icon: by < 0 ? Icons.remove : Icons.add,
+            title: label,
+            detail: _store.audioDelay == 0 ? '' : delayText(_store.audioDelay),
+            onPressed: () {
+              _store.setAudioDelay(_store.audioDelay + by);
+              _set({'audio-delay': '${_store.audioDelay / 1000}'}).ignore();
+              changed();
+            },
+          ),
+        _tuneRow(Tune.boost, changed),
+        _tuneRow(Tune.passthrough, changed),
       ],
+    );
+  }
+
+  /// OK takes the next choice, and the video shows at once what it does.
+  Widget _tuneRow(Tune t, VoidCallback changed) => TvRow(
+    icon: t.icon,
+    title: t.title,
+    detail: t.names[_store.tune(t)],
+    onPressed: () {
+      _useTune(t, (_store.tune(t) + 1) % t.names.length);
+      changed();
+    },
+  );
+
+  void _useTune(Tune t, int choice) {
+    _store.setTune(t, choice);
+    switch (t) {
+      case Tune.shape:
+        _shapeSoftware().ignore();
+      case Tune.refresh:
+        _matchScreen().ignore();
+      case Tune.decoder:
+        _decodeWith(software: choice == 1).then((_) => _checkPicture()).ignore();
+      case Tune.boost:
+        _set({'volume': '${volumes[choice]}'}).ignore();
+      case Tune.passthrough:
+        _changeSoundOutput().ignore();
+      default:
+    }
+    _refresh();
+  }
+
+  /// mpv chooses the way to the soundbar only when a track starts.
+  Future<void> _changeSoundOutput() async {
+    final track = await _native.getProperty('aid', waitForInitialization: false) as String;
+    await _set({'aid': 'no', 'audio-spdif': _spdif});
+    await _set({'aid': track});
+  }
+
+  void _choosePicture() => _side(
+    'Picture',
+    (changed) => [
+      for (final (i, name) in Tune.shape.names.indexed)
+        _option(name, _store.tune(Tune.shape) == i, autofocus: _store.tune(Tune.shape) == i, () {
+          _useTune(Tune.shape, i);
+          changed();
+        }),
+      _heading('For all videos'),
+      _tuneRow(Tune.refresh, changed),
+      _tuneRow(Tune.decoder, changed),
+    ],
+  );
+
+  static const _repeatNames = {
+    _Repeat.off: 'Off',
+    _Repeat.one: 'This video',
+    _Repeat.all: 'All videos here',
+  };
+
+  Future<void> _more() => _side(
+    'More',
+    (changed) => [
+      TvRow(
+        icon: Icons.bedtime,
+        title: 'Sleep timer',
+        autofocus: true,
+        detail: switch (_sleepAt) {
+          _ when _sleepAfter => 'After this video',
+          final at? => 'In ${(at.difference(DateTime.now()).inSeconds / 60).ceil()} min',
+          _ => 'Off',
+        },
+        onPressed: () async {
+          await _chooseSleep();
+          if (mounted && !_gone) changed();
+        },
+      ),
+      TvRow(
+        icon: _repeat == _Repeat.one ? Icons.repeat_one : Icons.repeat,
+        title: 'Repeat',
+        detail: _repeatNames[_repeat]!,
+        onPressed: () {
+          _repeat = _Repeat.values[(_repeat.index + 1) % _Repeat.values.length];
+          _refresh();
+          changed();
+        },
+      ),
+      _tuneRow(Tune.intros, changed),
+      _tuneRow(Tune.jump, changed),
+      TvRow(icon: Icons.info, title: 'Video information', onPressed: _showFacts),
+    ],
+  );
+
+  /// Pauses the video then, and a paused video lets the TV go to sleep.
+  Future<void> _chooseSleep() async {
+    final chosen = await choose<int>(context, 'Sleep timer', [
+      (Icons.close, 'Off', 0),
+      (Icons.movie, 'After this video', -1),
+      for (final m in const [15, 30, 45, 60, 90, 120]) (Icons.bedtime, '$m minutes', m),
+    ], text: 'The video pauses and keeps its place.');
+    if (chosen == null || _gone) return;
+    _sleep?.cancel();
+    _sleepAfter = chosen == -1;
+    _sleepAt = null;
+    if (chosen <= 0) return;
+    final time = Duration(minutes: chosen);
+    _sleepAt = DateTime.now().add(time);
+    _sleep = Timer(time, () {
+      _sleepAt = null;
+      _player.pause();
+      _remember();
+      _show();
+    });
+  }
+
+  Future<void> _showFacts() async {
+    final read = {
+      for (final name in factNames)
+        name: await _native.getProperty(name, waitForInitialization: false) as String,
+    };
+    if (!mounted || _gone) return;
+    await showSide<void>(
+      context,
+      'Video information',
+      (_) => Focus(
+        autofocus: true,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(24, 0, 24, 27),
+          children: [
+            Text(_now.name, style: const TextStyle(fontSize: 14, color: Colors.white70)),
+            for (final (name, value) in videoFacts(read))
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 150,
+                      child: Text(name, style: const TextStyle(color: Colors.white70)),
+                    ),
+                    Expanded(child: Text(value)),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 
   void _chooseSpeed() => _side(
     'Speed',
     (changed) => [
-      for (final rate in const [0.5, 0.75, 1.0, 1.25, 1.5, 2.0])
+      for (final rate in speeds)
         _option(rate == 1 ? 'Normal' : '${rate}x', _rate == rate, autofocus: _rate == rate, () {
           _rate = rate;
           _player.setRate(rate);
@@ -647,7 +889,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     ],
   );
 
-  double _rate = 1;
+  late double _rate = widget.live ? 1 : speeds[_store.tune(Tune.speed)];
 
   Future<void> _chooseEpisode() async {
     final chosen = await chooseEpisode(
@@ -674,16 +916,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     final h = ((turned ? p.dw : p.dh) ?? 0).toDouble();
     if (w <= 0 || h <= 0) return;
     final view = View.of(context).physicalSize;
-    final x = view.width / w, y = view.height / h;
-    final scale = _fill ? math.max(x, y) : math.min(x, y);
     final rect = _software
         ? [0, 0, view.width.round(), view.height.round()] // mpv fits the picture in itself
-        : [
-            ((view.width - w * scale) / 2).round(),
-            ((view.height - h * scale) / 2).round(),
-            (w * scale).round(),
-            (h * scale).round(),
-          ];
+        : placeVideo(view, Size(w, h), widget.live ? 0 : _store.tune(Tune.shape));
     if (listEquals(rect, _rect)) return;
     _rect = rect;
     channel.invokeMethod('videoPlace', rect);
@@ -714,7 +949,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     _gone = true;
     VideoStill.resume();
     WidgetsBinding.instance.removeObserver(this);
-    for (final t in [_hide, _jump, _save, _reports, _check, _pulse]) {
+    for (final t in [_hide, _jump, _save, _reports, _check, _pulse, _sleep]) {
       t?.cancel();
     }
     for (final s in _subs) {
@@ -736,6 +971,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       await _changing;
       await _set({'vid': 'no', 'vo': 'null', 'wid': '0'});
     } finally {
+      await _usualScreen().catchError((_) {});
       await _player.dispose();
       await channel.invokeMethod('videoClose');
     }
@@ -757,6 +993,12 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       'decoder-frame-drop-count',
       'avsync',
       'seeking',
+      'volume',
+      'speed',
+      'audio-delay',
+      'audio-spdif',
+      'audio-out-params/format',
+      'container-fps',
     ]) {
       parts.add('$p=${await _native.getProperty(p, waitForInitialization: false)}');
     }
@@ -771,6 +1013,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     final jump = _target == null ? 0 : (at - _from).inSeconds;
     final opening = _opening;
     final offersNext = opening == null && _offersNext;
+    final place = _store.tune(Tune.subtitlePlace);
     final buttons = _buttons; // Not read later: the controls leave as they were
     final quiet = !_buttons && !_resting && _problem.isEmpty;
     return PopScope(
@@ -793,22 +1036,25 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
             children: [
               if (!_resting && s.subtitle.any((line) => line.isNotEmpty))
                 Align(
-                  alignment: Alignment.bottomCenter,
+                  alignment: place == 2 ? Alignment.topCenter : Alignment.bottomCenter,
                   child: AnimatedPadding(
                     duration: motion(context, 200),
                     curve: Curves.easeOutCubic,
-                    padding: EdgeInsets.fromLTRB(80, 0, 80, _buttons ? 160 : (_info ? 90 : 36)),
+                    padding: place == 2
+                        ? EdgeInsets.fromLTRB(80, _info ? 110 : 36, 80, 0)
+                        : EdgeInsets.fromLTRB(
+                            80,
+                            0,
+                            80,
+                            math.max(place == 1 ? 100 : 0, _buttons ? 160 : (_info ? 90 : 36)),
+                          ),
                     child: Text(
                       s.subtitle.where((line) => line.isNotEmpty).join('\n'),
                       textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: const [20.0, 26.0, 34.0][widget.store.subtitleSize],
-                        height: 1.25,
-                        shadows: const [
-                          Shadow(blurRadius: 3),
-                          Shadow(offset: Offset(1.5, 1.5), blurRadius: 2),
-                          Shadow(offset: Offset(-1, -1), blurRadius: 2),
-                        ],
+                      style: subtitleStyle(
+                        size: _store.tune(Tune.subtitleSize),
+                        color: _store.tune(Tune.subtitleColor),
+                        back: _store.tune(Tune.subtitleBack),
                       ),
                     ),
                   ),
@@ -857,7 +1103,6 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                         loaded: s.buffer,
                         playing: s.playing,
                         speed: _rate,
-                        fill: _fill,
                         now: DateTime.now(),
                         buttons: buttons,
                         seeking: _target != null,
@@ -865,15 +1110,15 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                         onPlay: _playOrPause,
                         onSeek: _arrow,
                         onRestart: _restart,
-                        onPrevious: _index > 0 ? () => _skip(-1) : null,
-                        onNext: _hasNext ? () => _skip(1) : null,
+                        onPrevious: _index > 0 || (_repeat == _Repeat.all && _next != _index)
+                            ? () => _skip(-1)
+                            : null,
+                        onNext: _next != null && _next != _index ? () => _skip(1) : null,
                         onEpisodes: widget.videos.length > 1 ? _chooseEpisode : null,
                         onSound: _chooseSound,
                         onSpeed: _chooseSpeed,
-                        onFill: () {
-                          setState(() => _fill = !_fill);
-                          _set({'panscan': _fill ? '1' : '0'}); // Counts in software mode
-                        },
+                        onPicture: _choosePicture,
+                        onMore: _more,
                       ),
               ),
               if (_gauges case final gauges?)
@@ -895,7 +1140,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                     child: opening != null
                         ? OkHint(opening.$1)
                         : NextCard(
-                            _about(widget.videos[_index + 1]),
+                            _about(widget.videos[_next!]),
                             left: (s.duration - s.position) * (1 / _rate),
                           ),
                   ),

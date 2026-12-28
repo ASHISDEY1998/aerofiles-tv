@@ -41,6 +41,11 @@ class MainActivity : FlutterActivity() {
                         }
                         "videoAwake" -> { video?.awake(call.arguments == true); result.success(null) }
                         "videoClose" -> { video?.remove(); video = null; result.success(null) }
+                        "screenModes" -> result.success(screenModes())
+                        "screenMode" -> {
+                            window.attributes = window.attributes.apply { preferredDisplayModeId = call.arguments as Int }
+                            result.success(null)
+                        }
                         else -> result.notImplemented()
                     }
                 } catch (e: Exception) {
@@ -59,6 +64,15 @@ class MainActivity : FlutterActivity() {
     override fun onRequestPermissionsResult(code: Int, names: Array<out String>, answers: IntArray) {
         super.onRequestPermissionsResult(code, names, answers)
         tools?.onAnswer(code)
+    }
+
+    /** What the TV shows now, and then all it can show: id, width, height and pictures a second. */
+    @Suppress("DEPRECATION")
+    private fun screenModes(): List<List<Any>> {
+        val screen = windowManager.defaultDisplay
+        return (listOf(screen.mode) + screen.supportedModes).map {
+            listOf(it.modeId, it.physicalWidth, it.physicalHeight, it.refreshRate.toDouble())
+        }
     }
 
     /** Stops other apps' sound while a video plays, and hears when another app takes over. */

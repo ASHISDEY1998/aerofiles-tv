@@ -138,7 +138,7 @@ void main() {
     await press(tester, LogicalKeyboardKey.arrowRight, 3); // Past Search and Refresh
     expect(find.byType(StatusPanel), findsNothing); // And it stops asking
     expect(find.text('CPU use'), findsNothing);
-    await press(tester, LogicalKeyboardKey.arrowDown, 2);
+    await press(tester, LogicalKeyboardKey.arrowDown, 3);
     await press(tester, LogicalKeyboardKey.select);
     await press(tester, LogicalKeyboardKey.arrowDown);
     await press(tester, LogicalKeyboardKey.select);

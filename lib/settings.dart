@@ -7,6 +7,7 @@ import 'dialogs.dart';
 import 'home_panel.dart';
 import 'main.dart';
 import 'motion.dart';
+import 'player_settings.dart';
 import 'server.dart';
 import 'setup.dart';
 import 'status.dart';
@@ -140,6 +141,12 @@ class _SettingsTabState extends State<SettingsTab> {
           _ => widget.server?.config.host ?? 'Not connected',
         },
         onPressed: () => serverMenu(context, widget.store),
+      ),
+      TvRow(
+        icon: Icons.play_circle,
+        title: 'Player',
+        detail: 'Picture, sound, subtitles',
+        onPressed: () => _go(PlayerSettingsScreen(widget.store)),
       ),
       if (widget.server != null) ...[
         TvRow(

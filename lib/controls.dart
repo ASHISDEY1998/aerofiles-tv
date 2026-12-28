@@ -100,10 +100,10 @@ Duration? nextFrom(List<Chapter> chapters, Duration length) {
 }
 
 /// Seconds for one step of the arrows. They get larger the longer the key is held.
-int seekStep(int repeats) => switch (repeats) {
-  < 8 => 10,
-  < 20 => 30,
-  _ => 60,
+int seekStep(int repeats, [int step = 10]) => switch (repeats) {
+  < 8 => step,
+  < 20 => step * 3,
+  _ => step * 6,
 };
 
 const _languages = {
@@ -114,6 +114,8 @@ const _languages = {
   'fr fre fra': 'French', 'de ger deu': 'German', 'it ita': 'Italian', 'pt por': 'Portuguese',
   'ru rus': 'Russian', 'ar ara': 'Arabic',
 };
+
+List<String> get languageNames => _languages.values.toList()..sort();
 
 /// `Hindi` for `hi`, `hin` and `hi-IN`. Empty when the file does not say.
 String languageName(String? code) {
@@ -182,10 +184,10 @@ class Controls extends StatelessWidget {
     required this.onRestart,
     required this.onSound,
     required this.onSpeed,
-    required this.onFill,
+    required this.onPicture,
+    required this.onMore,
     this.loaded = Duration.zero,
     this.speed = 1,
-    this.fill = false,
     this.buttons = true,
     this.seeking = false,
     this.onPrevious,
@@ -199,7 +201,7 @@ class Controls extends StatelessWidget {
 
   final About about;
   final Duration at, length, loaded;
-  final bool playing, fill, seeking;
+  final bool playing, seeking;
   final double speed;
 
   /// The time of day.
@@ -208,7 +210,7 @@ class Controls extends StatelessWidget {
   /// False while jumping: only the title and the time then.
   final bool buttons;
   final FocusNode playNode;
-  final VoidCallback onPlay, onRestart, onSound, onSpeed, onFill;
+  final VoidCallback onPlay, onRestart, onSound, onSpeed, onPicture, onMore;
   final VoidCallback? onPrevious, onNext, onEpisodes;
   final KeyEventResult Function(KeyEvent event, int direction) onSeek;
 
@@ -339,11 +341,8 @@ class Controls extends StatelessWidget {
                             _Round(Icons.video_library, 'Episodes', go),
                           _Round(Icons.subtitles, 'Sound, subtitles', onSound),
                           _Round(Icons.speed, speed == 1 ? 'Speed' : 'Speed ${speed}x', onSpeed),
-                          _Round(
-                            fill ? Icons.fullscreen_exit : Icons.fullscreen,
-                            fill ? 'Whole picture' : 'Fill screen',
-                            onFill,
-                          ),
+                          _Round(Icons.aspect_ratio, 'Picture', onPicture),
+                          _Round(Icons.tune, 'More', onMore),
                         ],
                       ),
                     ),

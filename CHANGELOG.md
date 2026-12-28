@@ -2,6 +2,16 @@
 
 Newest first. Versions follow [Semantic Versioning](https://semver.org).
 
+## 1.5.0
+
+- Settings for the player, for all videos: Settings, then Player. The most used are in the player too.
+- Picture: seven shapes, a refresh rate that fits the film, and a choice of decoder.
+- Sound: a delay for soundbars, louder sound for quiet videos, and surround sound sent on as it is.
+- Subtitles: colour, background, position, and a language to start with.
+- Playback: sleep timer, repeat one or all, intros skipped by themselves where the file marks them,
+  the length of a jump, and the usual speed.
+- Video information: resolution, format, decoder, sound and more.
+
 ## 1.4.0
 
 - Cameras and solar panels from Home Assistant in the control room. Connect it there or in the

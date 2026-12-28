@@ -22,28 +22,43 @@ Future<T?> choose<T>(
   builder: (context) => Dialog(
     child: SizedBox(
       width: 420,
-      child: ListView(
-        shrinkWrap: true,
-        padding: const EdgeInsets.all(20),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            title,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-          ),
-          if (text.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Text(text, style: const TextStyle(fontSize: 14, color: Colors.white70)),
-          ],
-          const SizedBox(height: 12),
-          for (final (i, (icon, label, value)) in choices.indexed)
-            TvRow(
-              icon: icon,
-              title: label,
-              autofocus: i == focus,
-              onPressed: () => Navigator.pop(context, value),
+          // Stays in sight above a long list
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
+            child: Text(
+              title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
             ),
+          ),
+          if (text.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+              child: Text(text, style: const TextStyle(fontSize: 14, color: Colors.white70)),
+            ),
+          const SizedBox(height: 12),
+          Flexible(
+            child: ListView(
+              shrinkWrap: true,
+              // A line far down only gets the focus if it is in sight
+              controller: ScrollController(initialScrollOffset: focus < 5 ? 0 : (focus - 2) * 54),
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+              children: [
+                for (final (i, (icon, label, value)) in choices.indexed)
+                  TvRow(
+                    icon: icon,
+                    title: label,
+                    autofocus: i == focus,
+                    onPressed: () => Navigator.pop(context, value),
+                  ),
+              ],
+            ),
+          ),
         ],
       ),
     ),
