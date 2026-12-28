@@ -34,6 +34,11 @@ class VideoSurface(activity: Activity, private val onChange: (Long) -> Unit) : S
         }
     }
 
+    /** Whether the TV must not go to sleep. */
+    fun awake(on: Boolean) {
+        frame.keepScreenOn = on
+    }
+
     fun remove() {
         view.holder.removeCallback(this)
         (frame.parent as? ViewGroup)?.removeView(frame)

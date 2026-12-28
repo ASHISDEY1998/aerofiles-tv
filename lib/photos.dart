@@ -10,6 +10,7 @@ import 'motion.dart';
 import 'player.dart';
 import 'server.dart';
 import 'store.dart';
+import 'system.dart';
 
 /// The pictures of one folder, small.
 class AlbumScreen extends StatelessWidget {
@@ -172,10 +173,12 @@ class _PhotoScreenState extends State<PhotoScreen> {
     } else {
       _show = Timer.periodic(const Duration(seconds: 6), (_) => _turn(1));
     }
+    System.stayAwake(_show != null).ignore(); // Or the screensaver comes over the photos
   });
 
   @override
   void dispose() {
+    if (_show != null) System.stayAwake(false).ignore();
     _show?.cancel();
     super.dispose();
   }

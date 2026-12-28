@@ -39,6 +39,7 @@ class MainActivity : FlutterActivity() {
                             video?.place(left, top, width, height)
                             result.success(null)
                         }
+                        "videoAwake" -> { video?.awake(call.arguments == true); result.success(null) }
                         "videoClose" -> { video?.remove(); video = null; result.success(null) }
                         else -> result.notImplemented()
                     }

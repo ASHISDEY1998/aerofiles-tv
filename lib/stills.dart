@@ -9,6 +9,10 @@ import 'package:flutter/painting.dart';
 import 'transfer.dart';
 import 'system.dart';
 
+/// The next time [key] is shown it is loaded again: Flutter would keep a failed picture as failed.
+void forgetPicture(Object key) =>
+    scheduleMicrotask(() => PaintingBinding.instance.imageCache.evict(key));
+
 /// A picture out of a video on the TV or a pendrive. Kept until the cache is cleaned.
 ///
 /// Made one after the other, and never beside the player: the TV has few video decoders.
@@ -61,7 +65,8 @@ class VideoStill extends ImageProvider<VideoStill> {
 
   @override
   ImageStreamCompleter loadImage(VideoStill key, ImageDecoderCallback decode) =>
-      MultiFrameImageStreamCompleter(codec: _load(decode), scale: 1);
+      MultiFrameImageStreamCompleter(codec: _load(decode), scale: 1)
+        ..addEphemeralErrorListener((_, _) => forgetPicture(key));
 
   Future<ui.Codec> _load(ImageDecoderCallback decode) async {
     final video = await File(path).stat();

@@ -201,13 +201,14 @@ class Store {
   Future<void> saveProgress(String path, Duration position, Duration length) async {
     if (length <= Duration.zero) return;
     final finished = position.inSeconds > length.inSeconds * 0.95;
-    if (finished && watched.add(path)) await _prefs.setStringList('watched', [...watched]);
+    final first = finished && watched.add(path);
     if (finished || position.inSeconds < 15) {
       progress.remove(path);
     } else {
       progress[path] = Progress(position, length, DateTime.now().millisecondsSinceEpoch);
       if (progress.length > 100) progress.remove(recent().last);
     }
+    if (first) await _prefs.setStringList('watched', [...watched]);
     await _prefs.setString(
       'progress',
       jsonEncode({

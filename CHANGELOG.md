@@ -2,6 +2,17 @@
 
 Newest first. Versions follow [Semantic Versioning](https://semver.org).
 
+## 1.3.1
+
+- Opening another video right after Back works, and no longer blames the server.
+- The next episode never gets the position of the one before, however quickly Next is pressed.
+- When the last video ends while a panel is open, the player closes and not only the panel.
+- A paused video lets the TV go to sleep. A slideshow keeps it awake.
+- Posters that could not be loaded are tried again.
+- Gauges no longer freeze when the server stops answering.
+- Checking for updates gives up on a bad connection, and names the internet and not the server.
+- The home page and a pendrive's gallery keep each other's film details.
+
 ## 1.3.0
 
 - New videos on the server show up by themselves, in the new row Recently added.

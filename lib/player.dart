@@ -37,6 +37,10 @@ class PlayerScreen extends StatefulWidget {
   /// Names and pictures from the catalogue.
   final About Function(Entry video)? about;
 
+  @visibleForTesting
+  static Player Function(PlayerConfiguration configuration) newPlayer = (c) =>
+      Player(configuration: c);
+
   @override
   State<PlayerScreen> createState() => _PlayerScreenState();
 }
@@ -51,6 +55,10 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   final _playButton = FocusNode();
   static const _diagnose = bool.fromEnvironment('DIAG');
   Timer? _hide, _jump, _save, _reports, _pulse;
+
+  /// The video that the player's position and length belong to. Null while the next one opens.
+  Entry? _loaded;
+  int _opened = 0; // Counts, so that only the last of several quick choices goes on
   Duration? _target;
   Duration _from = Duration.zero; // Where a jump started
   int _repeats = 0; // How long an arrow is held
@@ -84,15 +92,20 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   bool get _offersNext {
     final s = _player.state;
     final from = nextFrom(_chapters, s.duration);
-    return _hasNext && !_stay && _target == null && from != null && s.position >= from;
+    return _loaded != null &&
+        _hasNext &&
+        !_stay &&
+        _target == null &&
+        from != null &&
+        s.position >= from;
   }
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _player = Player(
-      configuration: const PlayerConfiguration(
+    _player = PlayerScreen.newPlayer(
+      const PlayerConfiguration(
         title: 'AeroFiles TV',
         logLevel: _diagnose ? MPVLogLevel.v : MPVLogLevel.warn,
         bufferSize: 32 << 20, // Kept twice, ahead and behind: 64 MB of a 2 GB TV
@@ -102,6 +115,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     _subs.addAll([
       s.playing.listen((on) {
         channel.invokeMethod('audioFocus', on).ignore();
+        channel.invokeMethod('videoAwake', on).ignore(); // Paused, the TV may go to sleep
         _resting = false;
         _show();
       }),
@@ -177,7 +191,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   int _surface = 0;
 
   /// There is one screen area: the next video waits until the last one has left it.
-  static Future<void> _closing = Future.value();
+  static Future<void>? _closing;
 
   Future<void> _changing = Future.value();
 
@@ -234,7 +248,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   }
 
   Future<void> _open() async {
-    final video = _now;
+    final video = _now, opened = ++_opened;
+    bool late() => _gone || opened != _opened;
+    _loaded = null;
     _problem = '';
     _target = null;
     _chapters = const [];
@@ -244,19 +260,24 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     try {
       await _ready;
       await widget.files.start();
+      if (late()) return;
       final address = widget.files.address(video.path);
       await VideoStill.pause();
-      if (_gone) return;
+      if (late()) return;
       if (_software) {
         _software = false; // Each video gets its try with the video chip
         _rect = null;
         await _useSurface(_surface);
+        if (late()) return;
       }
       await _player.open(Media(address, start: widget.store.progress[video.path]?.position));
+      if (late()) return;
+      _loaded = video;
       _checkPicture();
       if (_delay != 0) _setDelay(0); // It belonged to the last file
       await _addSubtitles(video);
     } catch (e) {
+      if (late()) return;
       _problem = explain(e);
       _show();
     }
@@ -335,11 +356,13 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   }
 
   void _remember() {
-    if (_target != null || _player.state.position == Duration.zero) return;
-    widget.store.saveProgress(_now.path, _player.state.position, _player.state.duration).ignore();
+    final video = _loaded;
+    if (video == null || _target != null || _player.state.position == Duration.zero) return;
+    widget.store.saveProgress(video.path, _player.state.position, _player.state.duration).ignore();
   }
 
   void _finished() {
+    if (_loaded == null) return; // The end of the one before
     // A lost connection also ends a video, but not near its end
     final s = _player.state;
     if (s.duration > Duration.zero && s.position < s.duration * 0.95) {
@@ -348,12 +371,20 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       return _show();
     }
     _remember();
+    if (!mounted) return;
+    _closePanels();
     if (_hasNext && !_stay) {
       _index++;
       _open();
-    } else if (mounted) {
+    } else {
       Navigator.pop(context);
     }
+  }
+
+  /// An open choice of subtitles, speed or episodes.
+  void _closePanels() {
+    final me = ModalRoute.of(context);
+    Navigator.popUntil(context, (route) => route == me);
   }
 
   void _skip(int by) {
@@ -367,7 +398,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   /// Presses in quick succession add up to one jump.
   void _seek(int seconds) {
     final length = _player.state.duration;
-    if (length <= Duration.zero) return;
+    if (_loaded == null || length <= Duration.zero) return;
     if (_target == null) _from = _player.state.position;
     var to = (_target ?? _from) + Duration(seconds: seconds);
     if (to < Duration.zero) to = Duration.zero;
@@ -436,7 +467,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   }
 
   KeyEventResult _key(FocusNode node, KeyEvent event) {
-    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    if (_gone || event is KeyUpEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
     final held = event is KeyRepeatEvent;
     final ok = key == LogicalKeyboardKey.select || key == LogicalKeyboardKey.enter;
@@ -632,8 +663,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.paused || !mounted) return;
     _end(); // Now: Flutter removes the screen only when the app is back
-    final me = ModalRoute.of(context);
-    Navigator.popUntil(context, (route) => route == me); // An open choice of subtitles
+    _closePanels();
     Navigator.pop(context);
   }
 
@@ -658,8 +688,12 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       s.cancel();
     }
     channel.setMethodCallHandler(null);
+    if (!_firstSurface.isCompleted) _firstSurface.complete(); // Nobody waits for it any more
     channel.invokeMethod('audioFocus', false).ignore();
-    _closing = _letGo().catchError((_) {});
+    final closing = _closing = _letGo().catchError((_) {});
+    closing.whenComplete(() {
+      if (identical(_closing, closing)) _closing = null;
+    });
   }
 
   /// mpv lets go of the screen before the screen area goes away.
@@ -709,7 +743,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     return PopScope(
       canPop: !_buttons && !offersNext,
       onPopInvokedWithResult: (left, _) {
-        if (left) return _remember(); // Before the page below looks for it
+        // Now, not after the page has faded: the page below looks for the position, and the next
+        // video may be opened by then
+        if (left) return _end();
         if (!_buttons) _stay = true;
         _close();
       },

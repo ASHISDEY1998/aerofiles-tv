@@ -149,8 +149,8 @@ double middle(List<num> values) {
 /// Asks the server every few seconds, while somebody looks.
 class StatusReader extends ValueNotifier<ServerStatus?> {
   StatusReader(this.server, {this.withStorage = true}) : super(null) {
-    _read();
-    _timer = Timer.periodic(const Duration(seconds: 5), (_) => _read());
+    read();
+    _timer = Timer.periodic(const Duration(seconds: 5), (_) => read());
   }
 
   static const port = 61208;
@@ -166,13 +166,19 @@ class StatusReader extends ValueNotifier<ServerStatus?> {
   /// Set while nobody can see it.
   bool resting = false;
 
+  @visibleForTesting
+  static Duration patience = const Duration(seconds: 4);
+
   Future<Object?> _get(String what) async {
+    HttpClientRequest? request;
     try {
       final uri = Uri(scheme: 'http', host: server.config.host, port: port, path: '/api/4/$what');
-      final response = await (await _client.getUrl(uri)).close();
-      final text = await utf8.decodeStream(response).timeout(const Duration(seconds: 4));
+      request = await _client.getUrl(uri);
+      final response = await request.close().timeout(patience);
+      final text = await utf8.decodeStream(response).timeout(patience);
       return response.statusCode == 200 ? jsonDecode(text) : null;
     } catch (_) {
+      request?.abort();
       return null; // Not running, or busy: the next try may work
     }
   }
@@ -216,7 +222,7 @@ class StatusReader extends ValueNotifier<ServerStatus?> {
     ];
   }
 
-  Future<void> _read() async {
+  Future<void> read() async {
     if (_busy || _gone || resting) return;
     if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused) return;
     _busy = true;
@@ -525,7 +531,7 @@ class _StatusPanelState extends State<StatusPanel> {
           );
         });
       },
-      onTap: _reader._read,
+      onTap: _reader.read,
       child: Lit(
         on: _focused,
         builder: (_, light) => Container(

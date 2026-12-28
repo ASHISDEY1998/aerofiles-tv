@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
@@ -8,6 +9,7 @@ import 'package:flutter/painting.dart';
 
 import 'library.dart';
 import 'server.dart';
+import 'stills.dart';
 import 'store.dart';
 
 /// Cinemeta, the open catalogue behind Stremio: needs no account or key. It hears the names of the
@@ -126,8 +128,18 @@ Map<String, dynamic>? pick(List<dynamic> found, String name, String year, {bool 
 /// Looks up films and series, and remembers the answers.
 class Catalog extends ChangeNotifier {
   Catalog({this.store, Directory? folder}) : _folder = folder ?? Directory.systemTemp {
+    _merge();
+  }
+
+  /// Takes over what the file knows better: a pendrive's gallery and the home page share it.
+  void _merge() {
     try {
-      _saved.addAll(jsonDecode(_file.readAsStringSync()) as Map<String, dynamic>);
+      (jsonDecode(_file.readAsStringSync()) as Map<String, dynamic>).forEach((key, there) {
+        final here = _saved[key];
+        if (here != null && (here['at'] as int) >= (there['at'] as int)) return;
+        _saved[key] = there;
+        _read.remove(key);
+      });
     } catch (_) {} // Nothing saved yet
   }
 
@@ -199,11 +211,15 @@ class Catalog extends ChangeNotifier {
     _read.remove(_key(t));
   }
 
-  Future<void> _write() async {
+  static Future<void> _writing = Future.value();
+
+  /// One after the other, or one would read what another has only half written.
+  Future<void> _write() => _writing = _writing.then((_) async {
+    _merge();
     try {
       await _file.writeAsString(jsonEncode(_saved));
     } catch (_) {}
-  }
+  });
 
   static String _kind(MediaTitle t) => t.isSeries ? 'series' : 'movie';
 
@@ -285,7 +301,8 @@ final _web = HttpClient()
   ..maxConnectionsPerHost = 4;
 
 Future<Uint8List> _get(String url) async {
-  final response = await (await _web.getUrl(Uri.parse(url))).close();
+  final request = await _web.getUrl(Uri.parse(url));
+  final response = await request.close().timeout(const Duration(seconds: 20));
   final bytes = await consolidateHttpClientResponseBytes(
     response,
   ).timeout(const Duration(seconds: 20));
@@ -305,7 +322,24 @@ class SavedPicture extends ImageProvider<SavedPicture> {
 
   @override
   ImageStreamCompleter loadImage(SavedPicture key, ImageDecoderCallback decode) =>
-      MultiFrameImageStreamCompleter(codec: _load(decode), scale: 1);
+      MultiFrameImageStreamCompleter(codec: _load(decode), scale: 1)
+        ..addEphemeralErrorListener((_, _) => forgetPicture(key));
+
+  /// How long to wait before trying again: when the TV wakes, its Wi-Fi may not be there yet.
+  @visibleForTesting
+  static List<Duration> waits = const [Duration(seconds: 2), Duration(seconds: 8)];
+
+  static Future<Uint8List> _fetch(String url) async {
+    for (final wait in waits) {
+      try {
+        return await _get(url);
+      } on Exception catch (e) {
+        if (e is HttpException && e.message.startsWith('4')) rethrow; // There is no such picture
+      }
+      await Future<void>.delayed(wait);
+    }
+    return _get(url);
+  }
 
   Future<ui.Codec> _load(ImageDecoderCallback decode) async {
     final name = url.replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_');
@@ -315,7 +349,7 @@ class SavedPicture extends ImageProvider<SavedPicture> {
     try {
       return await decode(await ui.ImmutableBuffer.fromUint8List(await file.readAsBytes()));
     } catch (_) {} // Not there, or cut short
-    final bytes = await _get(url);
+    final bytes = await _fetch(url);
     file.writeAsBytes(bytes).ignore();
     return decode(await ui.ImmutableBuffer.fromUint8List(bytes));
   }

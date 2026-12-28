@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi' show Abi;
 import 'dart:io';
@@ -81,23 +82,32 @@ Update? newest(List<dynamic> releases, String current, {required String abi, boo
   return best;
 }
 
-Future<HttpClientResponse> _get(HttpClient client, String url) async {
+const _offline = Problem('The internet cannot be reached.');
+
+Future<HttpClientResponse> _get(HttpClient client, String url, Duration patience) async {
   final request = await client.getUrl(Uri.parse(url));
   request.headers.set(HttpHeaders.userAgentHeader, 'AeroFiles-TV');
-  return request.close();
+  return request.close().timeout(patience);
 }
 
-Future<Update?> findUpdate(String current, {required bool beta}) async {
+Future<Update?> findUpdate(
+  String current, {
+  required bool beta,
+  @visibleForTesting String feed = _feed,
+  @visibleForTesting Duration patience = const Duration(seconds: 20),
+}) async {
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
   try {
-    final response = await _get(client, _feed);
+    final response = await _get(client, feed, patience);
     if (response.statusCode == 404) throw const Problem('No versions have been published yet.');
     if (response.statusCode != 200) throw const Problem('GitHub did not answer. Try again later.');
-    final text = await utf8.decodeStream(response).timeout(const Duration(seconds: 20));
+    final text = await utf8.decodeStream(response).timeout(patience);
     final abi = Abi.current() == Abi.androidArm64 ? 'arm64-v8a' : 'armv7';
     return newest(jsonDecode(text) as List, current, abi: abi, beta: beta);
   } on IOException {
-    throw const Problem('The internet cannot be reached.');
+    throw _offline;
+  } on TimeoutException {
+    throw _offline;
   } finally {
     client.close(force: true);
   }
@@ -117,9 +127,16 @@ Future<void> offerUpdate(BuildContext context, Store store, Update update) async
   final apk = File('${Directory.systemTemp.path}/update.apk');
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
   final done = await runTransfer(context, 'Downloading version ${update.version}', (t) async {
-    final response = await _get(client, update.url);
-    if (response.statusCode != 200) throw const Problem('The download did not start.');
-    await t.save(update.version, update.size, response, apk);
+    const patience = Duration(seconds: 30);
+    try {
+      final response = await _get(client, update.url, patience);
+      if (response.statusCode != 200) throw const Problem('The download did not start.');
+      await t.save(update.version, update.size, response.timeout(patience), apk);
+    } on TimeoutException {
+      throw _offline;
+    } on SocketException {
+      throw _offline;
+    }
     final sum = await sha256.bind(apk.openRead()).first;
     if (sum.toString() != update.sha256) {
       throw const Problem('The download was damaged. Nothing was installed. Try again.');
