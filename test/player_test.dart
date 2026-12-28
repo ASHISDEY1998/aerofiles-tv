@@ -219,4 +219,41 @@ void main() {
     expect(calls, contains('videoAwake true'));
     await leave(tester);
   });
+
+  testWidgets('cameras: the arrows change the camera, and nothing is remembered', (tester) async {
+    await start(tester);
+    await leave(tester);
+    players.clear();
+    await tester.pumpWidget(const MaterialApp(home: Text('home')));
+    Navigator.push(
+      tester.element(find.text('home')),
+      curtain<void>(
+        PlayerScreen(
+          store: store,
+          files: _Files(),
+          videos: _videos,
+          first: _videos.first,
+          live: true,
+        ),
+      ),
+    );
+    await settle(tester);
+    final player = players.single..at(40, 60);
+    expect(find.text('LIVE'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await settle(tester);
+    expect(player.opened, ['M/1.mkv', 'M/2.mkv']);
+    player.at(59, 60);
+    player.ended.add(true); // The connection was lost: stays, and OK opens it again
+    await settle(tester);
+    expect(find.textContaining('The live picture stopped'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await settle(tester);
+    expect(player.opened.last, 'M/2.mkv');
+    expect(player.opened, hasLength(3));
+    await tester.pump(const Duration(seconds: 16));
+    expect(store.progress, isEmpty);
+    expect(store.watched, isEmpty);
+    await leave(tester);
+  });
 }

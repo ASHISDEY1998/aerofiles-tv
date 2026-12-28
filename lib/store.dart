@@ -1,8 +1,10 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'home_assistant.dart';
 import 'server.dart';
 import 'status.dart';
 
@@ -143,6 +145,45 @@ class Store {
     for (final key in _serverKeys) {
       await _prefs.remove(key);
     }
+  }
+
+  /// Home Assistant, for the cameras and solar panels. Null when it is not connected.
+  String? get homeAddress => _prefs.getString('home');
+
+  /// Counts up when the connection or its sensors change.
+  final homeChanges = ValueNotifier(0);
+
+  Future<HomeLink?> home() async {
+    final address = homeAddress, secret = _prefs.getString('homeKey');
+    if (address == null || secret == null) return null;
+    try {
+      final key = await channel.invokeMethod<String>('reveal', secret) ?? '';
+      return HomeLink(Uri.parse(address), key);
+    } on Exception catch (_) {
+      return HomeLink(Uri.parse(address), ''); // Refused by Home Assistant: sign in again
+    }
+  }
+
+  /// Null forgets it, and the sensors chosen for it.
+  Future<void> setHome(HomeLink? link) async {
+    if (link == null) {
+      for (final key in ['home', 'homeKey', 'solar']) {
+        await _prefs.remove(key);
+      }
+    } else {
+      final secret = await channel.invokeMethod<String>('protect', link.key) ?? '';
+      if (homeAddress != '${link.address}') await _prefs.remove('solar');
+      await _prefs.setString('homeKey', secret);
+      await _prefs.setString('home', '${link.address}');
+    }
+    homeChanges.value++;
+  }
+
+  /// Solar sensors chosen by hand.
+  Map<String, String> get solarSensors => _readMap<String>('solar');
+  Future<void> setSolarSensors(Map<String, String> chosen) async {
+    await _prefs.setString('solar', jsonEncode(chosen));
+    homeChanges.value++;
   }
 
   /// Films and series matched by hand: the catalogue's id, or empty for no online details.

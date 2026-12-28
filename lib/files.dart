@@ -25,6 +25,13 @@ abstract class Files {
 
   /// Where the player finds a file.
   String address(String path);
+
+  /// The same, once it is ready to be played.
+  Future<String> open(String path) async {
+    await start();
+    return address(path);
+  }
+
   ImageProvider picture(String path);
 
   /// What a tile shows for a photo or video. Null when that would take too long.

@@ -1,6 +1,6 @@
 # Privacy policy
 
-Last updated: 25 December 2026
+Last updated: 28 December 2026
 
 ## In short
 
@@ -11,6 +11,8 @@ from the app.
 
 - The address, folder, username and password of each server you add. The passwords are encrypted with
   a key in the Android Keystore.
+- If you connect Home Assistant: its address, which solar sensors you chose, and a key it gives this
+  TV, encrypted in the same way. The password is not kept. Camera pictures are not saved.
 - Which videos you started or finished, and where you stopped.
 - Which videos were seen on a server before, to tell what is new, and titles you matched by hand.
 - Posters, title details and small pictures made from videos on pendrives, until you clean the cache.
@@ -21,6 +23,8 @@ Android backups are turned off for the app, so none of this is copied to a cloud
 
 - Your server, at the address you enter. For its temperature, CPU, RAM and storage the app also asks
   the Glances page on that server, if there is one.
+- Home Assistant, only if you connect it, at the address you enter: for camera pictures, live video and
+  the solar readings. To find these, the app reads the list of everything this login can see there.
 - Cinemeta (v3-cinemeta.strem.io) and Metahub (metahub.space), for pictures, ratings and
   descriptions. They receive the names of your films and series as the app reads them from file and
   folder names. From a pendrive they only receive names with a year or with numbered episodes, so that

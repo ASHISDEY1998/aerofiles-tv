@@ -15,6 +15,8 @@ remote, and small enough for TVs with 2 GB of memory. The app for phones is
 - Shows the server's temperature, CPU, RAM and storage, in the control room and, if wanted, as small
   gauges over a video. This needs [Glances](https://glances.readthedocs.io) on the server with its web
   server on port 61208.
+- Shows the cameras and solar panels of [Home Assistant](https://www.home-assistant.io), if you connect
+  it. It only reads.
 - Installs APK files from the TV, a pendrive or the server.
 - Updates itself from GitHub releases, stable or beta.
 

@@ -27,6 +27,7 @@ class PlayerScreen extends StatefulWidget {
     required this.videos,
     required this.first,
     this.about,
+    this.live = false,
   });
 
   final Store store;
@@ -36,6 +37,9 @@ class PlayerScreen extends StatefulWidget {
 
   /// Names and pictures from the catalogue.
   final About Function(Entry video)? about;
+
+  /// Cameras: there is no end and nothing to jump to. Left and right change the camera.
+  final bool live;
 
   @visibleForTesting
   static Player Function(PlayerConfiguration configuration) newPlayer = (c) =>
@@ -92,7 +96,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   bool get _offersNext {
     final s = _player.state;
     final from = nextFrom(_chapters, s.duration);
-    return _loaded != null &&
+    return !widget.live &&
+        _loaded != null &&
         _hasNext &&
         !_stay &&
         _target == null &&
@@ -141,7 +146,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
         debugPrint('player: $e');
         // Only what leaves nothing to watch: a damaged frame or sound packet does not
         if (e.startsWith('Failed to open') || e.contains('Failed to recognize file format')) {
-          _problem = 'This video could not be played.';
+          _problem = widget.live
+              ? 'The live picture could not be opened.'
+              : 'This video could not be played.';
           _show();
         }
       }),
@@ -172,9 +179,16 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       'fbo-format': 'rgba8',
       'ao': 'audiotrack,opensles',
       'audio-channels': 'stereo',
-      'demuxer-lavf-o': 'scan_all_pmts=1,correct_ts_overflow=1',
-      'force-seekable': 'yes',
-      'cache-secs': '60',
+      if (widget.live) ...{
+        // Home Assistant first has to wake the camera
+        'network-timeout': '30',
+        'demuxer-lavf-o':
+            'allowed_extensions=ALL,protocol_whitelist=[file,http,https,tcp,tls,crypto,data]',
+      } else ...{
+        'demuxer-lavf-o': 'scan_all_pmts=1,correct_ts_overflow=1',
+        'force-seekable': 'yes',
+        'cache-secs': '60',
+      },
     });
     await channel.invokeMethod('videoOpen');
     await _firstSurface.future.timeout(const Duration(seconds: 5));
@@ -259,9 +273,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     _show();
     try {
       await _ready;
-      await widget.files.start();
+      final address = await widget.files.open(video.path);
       if (late()) return;
-      final address = widget.files.address(video.path);
       await VideoStill.pause();
       if (late()) return;
       if (_software) {
@@ -357,12 +370,17 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
 
   void _remember() {
     final video = _loaded;
+    if (widget.live) return;
     if (video == null || _target != null || _player.state.position == Duration.zero) return;
     widget.store.saveProgress(video.path, _player.state.position, _player.state.duration).ignore();
   }
 
   void _finished() {
     if (_loaded == null) return; // The end of the one before
+    if (widget.live) {
+      _problem = 'The live picture stopped.';
+      return _show();
+    }
     // A lost connection also ends a video, but not near its end
     final s = _player.state;
     if (s.duration > Duration.zero && s.position < s.duration * 0.95) {
@@ -398,7 +416,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   /// Presses in quick succession add up to one jump.
   void _seek(int seconds) {
     final length = _player.state.duration;
-    if (_loaded == null || length <= Duration.zero) return;
+    if (widget.live || _loaded == null || length <= Duration.zero) return;
     if (_target == null) _from = _player.state.position;
     var to = (_target ?? _from) + Duration(seconds: seconds);
     if (to < Duration.zero) to = Duration.zero;
@@ -455,7 +473,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     _hide?.cancel();
     _hide = Timer(const Duration(seconds: 5), () {
       if (_problem.isNotEmpty || ModalRoute.of(context)?.isCurrent != true) return;
-      _resting = !_player.state.playing && _player.state.duration > Duration.zero;
+      _resting = !widget.live && !_player.state.playing && _player.state.duration > Duration.zero;
       if (_player.state.playing || _resting) _close();
     });
   }
@@ -472,6 +490,21 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     final held = event is KeyRepeatEvent;
     final ok = key == LogicalKeyboardKey.select || key == LogicalKeyboardKey.enter;
     _resting = false;
+    if (widget.live) {
+      final by = switch (key) {
+        LogicalKeyboardKey.arrowRight || LogicalKeyboardKey.mediaTrackNext => 1,
+        LogicalKeyboardKey.arrowLeft || LogicalKeyboardKey.mediaTrackPrevious => -1,
+        _ => 0,
+      };
+      if (by == 0 && !ok) return KeyEventResult.ignored;
+      if (held) return KeyEventResult.handled;
+      if (by != 0) {
+        _skip(by);
+      } else {
+        _problem.isEmpty ? _show() : _open();
+      }
+      return KeyEventResult.handled;
+    }
     if (key == LogicalKeyboardKey.mediaPlayPause) {
       if (!held) _playOrPause();
     } else if (key == LogicalKeyboardKey.mediaPlay) {
@@ -814,32 +847,34 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                 ),
               Presence(
                 shown: _info,
-                builder: (inside) => Controls(
-                  inside: inside,
-                  about: _about(_now),
-                  at: at,
-                  length: s.duration,
-                  loaded: s.buffer,
-                  playing: s.playing,
-                  speed: _rate,
-                  fill: _fill,
-                  now: DateTime.now(),
-                  buttons: buttons,
-                  seeking: _target != null,
-                  playNode: _playButton,
-                  onPlay: _playOrPause,
-                  onSeek: _arrow,
-                  onRestart: _restart,
-                  onPrevious: _index > 0 ? () => _skip(-1) : null,
-                  onNext: _hasNext ? () => _skip(1) : null,
-                  onEpisodes: widget.videos.length > 1 ? _chooseEpisode : null,
-                  onSound: _chooseSound,
-                  onSpeed: _chooseSpeed,
-                  onFill: () {
-                    setState(() => _fill = !_fill);
-                    _set({'panscan': _fill ? '1' : '0'}); // Counts in software mode
-                  },
-                ),
+                builder: (inside) => widget.live
+                    ? _LiveTitle(_now.title, widget.videos.length)
+                    : Controls(
+                        inside: inside,
+                        about: _about(_now),
+                        at: at,
+                        length: s.duration,
+                        loaded: s.buffer,
+                        playing: s.playing,
+                        speed: _rate,
+                        fill: _fill,
+                        now: DateTime.now(),
+                        buttons: buttons,
+                        seeking: _target != null,
+                        playNode: _playButton,
+                        onPlay: _playOrPause,
+                        onSeek: _arrow,
+                        onRestart: _restart,
+                        onPrevious: _index > 0 ? () => _skip(-1) : null,
+                        onNext: _hasNext ? () => _skip(1) : null,
+                        onEpisodes: widget.videos.length > 1 ? _chooseEpisode : null,
+                        onSound: _chooseSound,
+                        onSpeed: _chooseSpeed,
+                        onFill: () {
+                          setState(() => _fill = !_fill);
+                          _set({'panscan': _fill ? '1' : '0'}); // Counts in software mode
+                        },
+                      ),
               ),
               if (_gauges case final gauges?)
                 AnimatedPositioned(
@@ -871,4 +906,54 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       ),
     );
   }
+}
+
+/// Which camera this is.
+class _LiveTitle extends StatelessWidget {
+  const _LiveTitle(this.name, this.cameras);
+
+  final String name;
+  final int cameras;
+
+  @override
+  Widget build(BuildContext context) => Align(
+    alignment: Alignment.topLeft,
+    child: Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(48, 27, 48, 40),
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xB3000000), Color(0x00000000)],
+        ),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: const Color(0xFFD32F2F),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: const Text('LIVE', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+            ),
+          ),
+          if (cameras > 1)
+            const Text(
+              'Left or right for the other cameras',
+              style: TextStyle(fontSize: 14, color: Colors.white70),
+            ),
+        ],
+      ),
+    ),
+  );
 }

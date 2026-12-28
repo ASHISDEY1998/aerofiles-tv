@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 
 import 'cache.dart';
 import 'dialogs.dart';
+import 'home_panel.dart';
 import 'main.dart';
 import 'motion.dart';
 import 'server.dart';
@@ -115,6 +116,11 @@ class _SettingsTabState extends State<SettingsTab> {
     if (mounted) await tell(context, 'The cache is clean', '${sizeText(before)} freed.');
   }
 
+  Future<void> _home() async {
+    await homeMenu(context, widget.store);
+    if (mounted) setState(() {});
+  }
+
   Future<void> _go(Widget screen) => Navigator.push(context, page(screen));
 
   Future<void> _text(String title, String asset) async {
@@ -158,6 +164,15 @@ class _SettingsTabState extends State<SettingsTab> {
               ),
             ),
       ],
+      TvRow(
+        icon: Icons.videocam,
+        title: 'Cameras and solar',
+        detail: switch (widget.store.homeAddress) {
+          final address? => Uri.parse(address).host,
+          _ => 'Not connected',
+        },
+        onPressed: _home,
+      ),
       TvRow(
         icon: Icons.system_update,
         title: _checking ? 'Checking…' : 'Check for updates',

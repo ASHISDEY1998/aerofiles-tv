@@ -2,6 +2,15 @@
 
 Newest first. Versions follow [Semantic Versioning](https://semver.org).
 
+## 1.4.0
+
+- Cameras and solar panels from Home Assistant in the control room. Connect it there or in the
+  settings; without it nothing changes.
+- Cameras: pictures that renew themselves, and OK for live video. Left and right change the camera.
+- Solar: power now, today and this month. When the inverter sends nothing, the app says since when,
+  and shows no 0.
+- The app only reads from Home Assistant. It keeps a key for this TV, encrypted, and no password.
+
 ## 1.3.1
 
 - Opening another video right after Back works, and no longer blames the server.

@@ -4,6 +4,8 @@ import 'browse.dart';
 import 'dialogs.dart';
 import 'files.dart';
 import 'home.dart';
+import 'home_assistant.dart';
+import 'home_panel.dart';
 import 'install.dart';
 import 'main.dart';
 import 'motion.dart';
@@ -30,25 +32,34 @@ class ControlRoom extends StatefulWidget {
 
 class _ControlRoomState extends State<ControlRoom> with WidgetsBindingObserver {
   List<Volume>? _volumes;
+  HomeLink? _home;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     System.changes.addListener(_load);
+    widget.store.homeChanges.addListener(_loadHome);
     _load();
+    _loadHome();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     System.changes.removeListener(_load);
+    widget.store.homeChanges.removeListener(_loadHome);
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) _load();
+  }
+
+  Future<void> _loadHome() async {
+    final home = await widget.store.home();
+    if (mounted) setState(() => _home = home);
   }
 
   Future<void> _load() async {
@@ -172,6 +183,12 @@ class _ControlRoomState extends State<ControlRoom> with WidgetsBindingObserver {
               detail: 'Switch, add, edit or delete',
               onPressed: () => serverMenu(context, widget.store),
             ),
+          _Card(
+            icon: Icons.videocam,
+            name: 'Cameras and solar',
+            detail: _home == null ? 'Connect Home Assistant' : 'Home Assistant settings',
+            onPressed: () => homeMenu(context, widget.store),
+          ),
         ],
       ),
     ];
@@ -192,6 +209,8 @@ class _ControlRoomState extends State<ControlRoom> with WidgetsBindingObserver {
               ),
               StatusPanel(server: server),
             ],
+            if (_home case final home?)
+              HomePanel(key: ObjectKey(home), store: widget.store, link: home),
             for (final (name, cards) in rows) ...[
               Padding(
                 padding: const EdgeInsets.fromLTRB(4, 20, 0, 8),
