@@ -53,6 +53,28 @@ abstract final class System {
   static Future<void> still(String video, String to) =>
       _channel.invokeMethod('still', {'video': video, 'to': to});
 
+  /// Whether Android lets the app draw over other apps.
+  static Future<bool> cornerAllowed() async =>
+      await _channel.invokeMethod<bool>('cornerAllowed') ?? false;
+  static Future<void> askCorner() => _channel.invokeMethod('askCorner');
+
+  /// Shows a camera in the corner for a minute, over other apps too.
+  static Future<void> showCorner(String camera) => _channel.invokeMethod('cornerShow', camera);
+
+  /// Whether Android lets the app see the button, which camera it shows, and the button's name.
+  static Future<({bool on, String? camera, String? button})> cornerSettings() async {
+    final m = await _channel.invokeMapMethod<String, Object?>('cornerSettings') ?? const {};
+    return (on: m['on'] == true, camera: m['camera'] as String?, button: m['button'] as String?);
+  }
+
+  static Future<void> setCornerCamera(String id) => _channel.invokeMethod('cornerCamera', id);
+  static Future<void> askButton() => _channel.invokeMethod('askButton');
+
+  /// Waits for a button and keeps it. Its name; never answers after [stopLearning].
+  static Future<String?> learnButton() => _channel.invokeMethod<String>('cornerLearn');
+  static Future<void> stopLearning() => _channel.invokeMethod('cornerLearnStop');
+  static Future<void> forgetCorner() => _channel.invokeMethod('cornerForget');
+
   /// Android asks for a yes. Null when installed, otherwise what went wrong.
   static Future<String?> install(String path) => _channel.invokeMethod<String>('install', path);
 

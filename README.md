@@ -16,7 +16,7 @@ remote, and small enough for TVs with 2 GB of memory. The app for phones is
   gauges over a video. This needs [Glances](https://glances.readthedocs.io) on the server with its web
   server on port 61208.
 - Shows the cameras and solar panels of [Home Assistant](https://www.home-assistant.io), if you connect
-  it. It only reads.
+  it. It only reads. One button of the remote can show a camera in the corner, over other apps too.
 - Installs APK files from the TV, a pendrive or the server.
 - Updates itself from GitHub releases, stable or beta.
 

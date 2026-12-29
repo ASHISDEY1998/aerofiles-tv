@@ -3,6 +3,9 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- The camera window. Android gives the first one only when somebody turns it on -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <!-- Keeps other apps from answering in the name of the installer -->
     <permission android:name="com.aerofiles.tv.OWN" android:protectionLevel="signature" />
     <uses-permission android:name="com.aerofiles.tv.OWN" />
@@ -15,7 +18,8 @@
         android:icon="@mipmap/ic_launcher"
         android:banner="@drawable/banner"
         android:requestLegacyExternalStorage="true"
-        android:allowBackup="false">
+        android:allowBackup="false"
+        android:usesCleartextTraffic="true">
         <!-- Skia, as in AeroFiles: mpv's video and the controls draw cleanly together -->
         <meta-data
             android:name="io.flutter.embedding.android.EnableImpeller"
@@ -37,6 +41,19 @@
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
         </activity>
+        <service android:name=".CornerWindow" android:exported="false" />
+        <service
+            android:name=".CameraButton"
+            android:exported="true"
+            android:label="@string/camera_button"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/camera_button" />
+        </service>
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />

@@ -2,6 +2,16 @@
 
 Newest first. Versions follow [Semantic Versioning](https://semver.org).
 
+## 1.6.0
+
+- A camera of Home Assistant in the corner of the screen, over other apps too. One button of the
+  remote, which you choose, opens it for a minute and closes it. Off until you set it up: Settings,
+  Cameras and solar, Camera window and button.
+- Android asks for two permissions for this. The app sees which buttons are pressed, only to
+  recognise yours, and cannot read the screen.
+- The control room lists the cameras without pictures, which could be minutes old. A camera runs only
+  while you watch it, so the server has less to do.
+
 ## 1.5.0
 
 - Settings for the player, for all videos: Settings, then Player. The most used are in the player too.

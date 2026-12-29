@@ -13,6 +13,7 @@ from the app.
   a key in the Android Keystore.
 - If you connect Home Assistant: its address, which solar sensors you chose, and a key it gives this
   TV, encrypted in the same way. The password is not kept. Camera pictures are not saved.
+- If you set up the camera window: which camera it shows and which button opens it.
 - Which videos you started or finished, and where you stopped.
 - Which videos were seen on a server before, to tell what is new, and titles you matched by hand.
 - Posters, title details and small pictures made from videos on pendrives, until you clean the cache.
@@ -41,6 +42,12 @@ apply to them.
 - Storage: to show and manage files on the TV and on pendrives.
 - Install packages: to install APK files you choose, and updates. Android asks you each time.
 - Internet: for the connections above.
+- Display over other apps, only if you turn it on: for the camera window. Nothing else is shown there.
+- Accessibility, only if you turn it on: for the button that opens the camera window, since Android
+  has no other way to notice it in other apps. The app then sees which buttons of the remote are
+  pressed, and uses this only to recognise the one you chose. It keeps no record of the others, sends
+  nothing, and cannot read the screen. It does not get text that you type with the keyboard on the
+  screen.
 
 ## Questions
 

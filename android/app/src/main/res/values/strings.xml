@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="camera_button">AeroFiles TV camera button</string>
+    <string name="camera_button_about">Shows your camera in the corner when you press the button you chose. It sees which buttons are pressed, only to recognise that one. It cannot read the screen, keeps no record and sends nothing.</string>
+</resources>

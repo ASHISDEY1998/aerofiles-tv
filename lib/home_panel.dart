@@ -1,8 +1,8 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import 'corner.dart';
 import 'dialogs.dart';
 import 'home_assistant.dart';
 import 'main.dart';
@@ -10,10 +10,11 @@ import 'motion.dart';
 import 'player.dart';
 import 'server.dart';
 import 'store.dart';
+import 'system.dart';
 
-/// Pictures of the cameras and the solar readings, asked for while somebody looks.
+/// Which cameras there are, and the solar readings, asked for while somebody looks.
 ///
-/// The server makes every picture new, so they are fetched one by one and not all at once.
+/// No camera runs for this: the server starts one only when somebody opens it.
 class HomeReader extends ChangeNotifier {
   HomeReader(this.home, this.chosen) {
     _tick();
@@ -27,7 +28,6 @@ class HomeReader extends ChangeNotifier {
 
   late final Timer _timer;
   bool _busy = false, _gone = false;
-  int _turn = 0;
   DateTime? _solarAt;
 
   /// Set while nobody can see it.
@@ -35,10 +35,6 @@ class HomeReader extends ChangeNotifier {
 
   /// Null until Home Assistant has answered.
   List<Thing>? cameras;
-  final pictures = <String, Uint8List>{};
-
-  /// Cameras that did not answer the last time.
-  final silent = <String>{};
   Map<Solar, String> _sensors = const {};
   Map<Solar, Thing> solar = const {};
 
@@ -67,9 +63,6 @@ class HomeReader extends ChangeNotifier {
         await _start();
       } else {
         await _readSolar();
-        // Each picture costs the server some work: one every 10 seconds is enough
-        final turn = _turn++;
-        if (cameras!.isNotEmpty && turn.isEven) await _look(cameras![turn ~/ 2 % cameras!.length]);
       }
       problem = '';
     } catch (e) {
@@ -96,10 +89,6 @@ class HomeReader extends ChangeNotifier {
         if (t.id.startsWith('camera.')) t,
     ]..sort((a, b) => compareNames(a.name, b.name));
     _tell();
-    for (final c in cameras!) {
-      if (_gone || resting) return;
-      await _look(c);
-    }
   }
 
   void _take(List<Thing> things) {
@@ -137,19 +126,6 @@ class HomeReader extends ChangeNotifier {
       if (thing != null) things.add(thing);
     }
     _take(things);
-  }
-
-  Future<void> _look(Thing camera) async {
-    try {
-      final picture = await home.picture(camera.id);
-      if (_gone) return;
-      if (picture.isEmpty) throw const FormatException();
-      pictures[camera.id] = picture;
-      silent.remove(camera.id);
-    } catch (_) {
-      silent.add(camera.id); // One camera that is off does not stop the others
-    }
-    _tell();
   }
 
   @override
@@ -272,7 +248,7 @@ class _HomePanelState extends State<HomePanel> {
           if (cameras.isNotEmpty) ...[
             _heading('Cameras'),
             SizedBox(
-              height: 144,
+              height: 64,
               child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 clipBehavior: Clip.none,
@@ -282,8 +258,6 @@ class _HomePanelState extends State<HomePanel> {
                       _CameraCard(
                         key: ValueKey(c.id),
                         name: cameraName(c.name),
-                        picture: r.pictures[c.id],
-                        silent: r.silent.contains(c.id),
                         onPressed: () => _watch(c),
                       ),
                   ],
@@ -308,17 +282,9 @@ class _HomePanelState extends State<HomePanel> {
 }
 
 class _CameraCard extends StatefulWidget {
-  const _CameraCard({
-    super.key,
-    required this.name,
-    required this.picture,
-    required this.silent,
-    required this.onPressed,
-  });
+  const _CameraCard({super.key, required this.name, required this.onPressed});
 
   final String name;
-  final Uint8List? picture;
-  final bool silent;
   final VoidCallback onPressed;
 
   @override
@@ -327,25 +293,6 @@ class _CameraCard extends StatefulWidget {
 
 class _CameraCardState extends State<_CameraCard> {
   bool _focused = false;
-  late ImageProvider? _image = _small(widget.picture);
-
-  /// Cameras send large pictures: only as much of them as the card shows is kept.
-  static ImageProvider? _small(Uint8List? data) =>
-      data == null ? null : ResizeImage(MemoryImage(data), width: 416);
-
-  @override
-  void didUpdateWidget(_CameraCard old) {
-    super.didUpdateWidget(old);
-    if (identical(old.picture, widget.picture)) return;
-    _image?.evict(); // Never shown again
-    _image = _small(widget.picture);
-  }
-
-  @override
-  void dispose() {
-    _image?.evict();
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -359,9 +306,9 @@ class _CameraCardState extends State<_CameraCard> {
         builder: (_, light) => Transform.scale(
           scale: 1 + 0.03 * light,
           child: Container(
-            width: 256,
-            height: 144,
-            clipBehavior: Clip.antiAlias,
+            constraints: const BoxConstraints(minWidth: 200),
+            height: 64,
+            padding: const EdgeInsets.fromLTRB(16, 0, 20, 0),
             decoration: BoxDecoration(
               color: const Color(0xFF1A1F27),
               borderRadius: BorderRadius.circular(10),
@@ -370,40 +317,14 @@ class _CameraCardState extends State<_CameraCard> {
               borderRadius: BorderRadius.circular(10),
               border: Border.all(color: Colors.white.withValues(alpha: light), width: 3),
             ),
-            child: Stack(
-              fit: StackFit.expand,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                if (_image case final image?)
-                  Opacity(
-                    opacity: widget.silent ? 0.35 : 1,
-                    child: Image(
-                      image: image,
-                      fit: BoxFit.cover,
-                      gaplessPlayback: true,
-                      errorBuilder: (_, _, _) => const SizedBox(),
-                    ),
-                  )
-                else
-                  const Center(child: Icon(Icons.videocam, size: 34, color: accent)),
-                Align(
-                  alignment: Alignment.bottomLeft,
-                  child: Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.fromLTRB(12, 14, 12, 8),
-                    decoration: const BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [Color(0x00000000), Color(0xCC000000)],
-                      ),
-                    ),
-                    child: Text(
-                      widget.silent ? '${widget.name}  ·  No picture' : widget.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
-                    ),
-                  ),
+                const Icon(Icons.videocam, size: 26, color: accent),
+                const SizedBox(width: 12),
+                Text(
+                  widget.name,
+                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
                 ),
               ],
             ),
@@ -529,7 +450,7 @@ class _SolarPanelState extends State<SolarPanel> {
   }
 }
 
-enum _Do { edit, sensors, delete }
+enum _Do { edit, sensors, corner, delete }
 
 /// Connect Home Assistant, or change what is saved.
 Future<void> homeMenu(BuildContext context, Store store) async {
@@ -542,6 +463,7 @@ Future<void> homeMenu(BuildContext context, Store store) async {
     [
       (Icons.edit, 'Sign in again', _Do.edit),
       (Icons.solar_power, 'Choose solar sensors', _Do.sensors),
+      (Icons.picture_in_picture_alt, 'Camera window and button', _Do.corner),
       (Icons.delete, 'Delete', _Do.delete),
     ],
     text:
@@ -551,6 +473,8 @@ Future<void> homeMenu(BuildContext context, Store store) async {
   switch (what) {
     case _Do.edit:
       return connect();
+    case _Do.corner:
+      return cornerMenu(context, store);
     case _Do.sensors:
       return _chooseSensors(context, store);
     case _Do.delete:
@@ -563,6 +487,7 @@ Future<void> homeMenu(BuildContext context, Store store) async {
       if (!yes) return;
       final link = await store.home();
       await store.setHome(null);
+      await System.forgetCorner();
       if (link == null) return;
       final home = HomeAssistant(link);
       await home.signOut();

@@ -73,6 +73,7 @@ class DeviceTools(private val activity: Activity, messenger: BinaryMessenger) {
 
     fun close() {
         activity.unregisterReceiver(changes)
+        CameraButton.learning = null
         activity.unregisterReceiver(installed)
         channel.setMethodCallHandler(null)
         work.shutdown()
@@ -87,9 +88,32 @@ class DeviceTools(private val activity: Activity, messenger: BinaryMessenger) {
             "freeSpace" -> later(result) { StatFs(call.arguments as String).availableBytes }
             "storageAllowed" -> result.success(allowed())
             "askStorage" -> ask(result)
+            "cornerAllowed" -> result.success(CornerWindow.allowed(activity))
+            "cornerSettings" -> CameraButton.settings(activity).let {
+                val button = it.getInt(CameraButton.BUTTON, 0)
+                result.success(mapOf(
+                    "on" to CameraButton.isOn,
+                    "camera" to it.getString(CameraButton.CAMERA, null),
+                    "button" to if (button == 0) null else CameraButton.name(button),
+                ))
+            }
+            "cornerLearn" -> CameraButton.learning = { button ->
+                CameraButton.settings(activity).edit().putInt(CameraButton.BUTTON, button).apply()
+                result.success(CameraButton.name(button))
+            }
             "install" -> install(call.arguments as String, result)
             else -> try {
                 when (call.method) {
+                    "askCorner" -> show(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, activity.packageName)
+                    "askButton" -> activity.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    "cornerCamera" -> CameraButton.settings(activity).edit()
+                        .putString(CameraButton.CAMERA, call.arguments as String).apply()
+                    "cornerLearnStop" -> CameraButton.learning = null
+                    "cornerForget" -> {
+                        CameraButton.settings(activity).edit().clear().apply()
+                        CornerWindow.hide(activity)
+                    }
+                    "cornerShow" -> CornerWindow.show(activity, call.arguments as String)
                     "stayAwake" -> {
                         val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
                         if (call.arguments == true) activity.window.addFlags(flag) else activity.window.clearFlags(flag)

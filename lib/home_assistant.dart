@@ -292,9 +292,6 @@ class HomeAssistant {
     return before == null ? null : (time: time);
   }
 
-  /// What a camera sees now.
-  Future<Uint8List> picture(String camera) => _get('/api/camera_proxy/$camera');
-
   /// The address of a camera's live video. It holds its own key, for a while.
   Future<String> live(String camera) async {
     final token = await _access();
